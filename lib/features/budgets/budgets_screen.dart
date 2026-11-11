@@ -1,0 +1,855 @@
+import 'package:flutter/material.dart';
+import '../../core/constants/app_constants.dart';
+import '../../core/constants/category_constants.dart';
+import '../../core/state/budgets_state.dart';
+import '../../core/state/savings_state.dart';
+import '../../core/state/transactions_state.dart';
+import '../../data/repo_base.dart';
+import '../savings/domain/entities/savings_goal_entity.dart';
+import '../transactions/domain/entities/transaction_entity.dart';
+import 'domain/entities/budget_entity.dart';
+
+class BudgetsScreen extends StatelessWidget {
+  const BudgetsScreen({super.key});
+
+  void _showAddGoalBottomSheet(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => const AddSavingsGoalBottomSheet(),
+    );
+  }
+
+  void _showAddCategoryBudgetBottomSheet(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => const AddCategoryBudgetBottomSheet(),
+    );
+  }
+
+  void _showDepositBottomSheet(BuildContext context, SavingsGoalEntity goal) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => DepositMoneyBottomSheet(goal: goal),
+    );
+  }
+
+  void _showEditCategoryBudgetBottomSheet(BuildContext context, String catName, double currentTarget) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => EditCategoryBudgetBottomSheet(categoryName: catName, currentTarget: currentTarget),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final transactionsState = TransactionsProvider.of(context);
+    final transactions = transactionsState.value;
+    final budgetsState = BudgetsProvider.of(context);
+    final categoryBudgetTargets = budgetsState.value;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    // Calculate actual spent per category from live transactions
+    final categorySpentMap = <String, double>{};
+    for (final t in transactions) {
+      if (t.isExpense) {
+        categorySpentMap[t.categoryName] = (categorySpentMap[t.categoryName] ?? 0) + t.amount.abs();
+      }
+    }
+
+    // Automatically combine explicit budget targets AND categories with logged expenses
+    final allBudgetCategoryNames = <String>{
+      ...categoryBudgetTargets.keys,
+      ...categorySpentMap.keys,
+    };
+
+    final budgetEntries = allBudgetCategoryNames.map((catName) {
+      final targetAmount = categoryBudgetTargets[catName] ?? 2000.0; // Default budget cap if not set
+      final spent = categorySpentMap[catName] ?? 0.0;
+      final utilPct = targetAmount > 0 ? ((spent / targetAmount) * 100).clamp(0.0, 100.0) : 0.0;
+
+      return {
+        'name': catName,
+        'icon': Categories.categoryIcons[catName] ?? '📌',
+        'target': targetAmount,
+        'spent': spent,
+        'utilPct': utilPct,
+      };
+    }).toList();
+
+    // Savings Goals State
+    final savingsState = SavingsProvider.of(context);
+    final savingsGoals = savingsState.value;
+
+    return Scaffold(
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.only(left: 16.0, right: 16.0, top: 16.0, bottom: 110.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Overall Monthly Budget Summary Card
+            _buildOverallBudgetSummaryCard(budgetEntries),
+            const SizedBox(height: 24),
+
+            // Header with Add Category Budget Button
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Category Monthly Budgets',
+                  style: AppColors.getBoldTextStyle(
+                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () => _showAddCategoryBudgetBottomSheet(context),
+                  icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                  label: const Text('New Category'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+
+            if (budgetEntries.isEmpty)
+              _buildEmptyCategoryBudgetState(context)
+            else
+              ...budgetEntries.map((item) => _buildBudgetCard(context, item, budgetsState, isDark)),
+
+            const SizedBox(height: 24),
+
+            // Savings Goals Header & Add Goal Button
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Savings Goals',
+                  style: AppColors.getBoldTextStyle(
+                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () => _showAddGoalBottomSheet(context),
+                  icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                  label: const Text('New Goal'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+
+            if (savingsGoals.isEmpty)
+              _buildEmptySavingsGoalCard(context)
+            else
+              ...savingsGoals.map((goal) => _buildSavingsGoalCard(context, goal, savingsState, isDark)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOverallBudgetSummaryCard(List<Map<String, dynamic>> entries) {
+    final totalBudget = entries.fold<double>(0, (sum, item) => sum + (item['target'] as double));
+    final totalSpent = entries.fold<double>(0, (sum, item) => sum + (item['spent'] as double));
+    final progress = totalBudget > 0 ? (totalSpent / totalBudget).clamp(0.0, 1.0) : 0.0;
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [AppColors.primary, Color(0xFF8B5CF6)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.primary.withValues(alpha: 0.3),
+            blurRadius: 12,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Total Monthly Budget',
+                style: TextStyle(color: Colors.white70, fontSize: 14),
+              ),
+              Icon(Icons.pie_chart_rounded, color: Colors.white70),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '₹${totalSpent.toStringAsFixed(0)} / ₹${totalBudget.toStringAsFixed(0)}',
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 24,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 16),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: LinearProgressIndicator(
+              value: progress,
+              minHeight: 10,
+              backgroundColor: Colors.white24,
+              valueColor: AlwaysStoppedAnimation<Color>(
+                progress > 0.9 ? AppColors.expenseRed : Colors.white,
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '${(progress * 100).toStringAsFixed(0)}% used • ₹${(totalBudget - totalSpent).clamp(0, double.infinity).toStringAsFixed(0)} remaining',
+            style: const TextStyle(color: Colors.white70, fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBudgetCard(BuildContext context, Map<String, dynamic> item, BudgetsState budgetsState, bool isDark) {
+    final name = item['name'] as String;
+    final icon = item['icon'] as String;
+    final target = item['target'] as double;
+    final spent = item['spent'] as double;
+    final pct = item['utilPct'] as double;
+
+    Color progressColor = Colors.green;
+    BudgetStatus status = BudgetStatus.active;
+    if (pct >= 100) {
+      progressColor = AppColors.error;
+      status = BudgetStatus.exceeded;
+    } else if (pct >= 75) {
+      progressColor = Colors.orange;
+      status = BudgetStatus.warning;
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.darkCardBackground : AppColors.lightCardBackground,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isDark ? AppColors.darkDividerColor : AppColors.lightDividerColor,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(icon, style: const TextStyle(fontSize: 22)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          name,
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                            color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        InkWell(
+                          onTap: () => _showEditCategoryBudgetBottomSheet(context, name, target),
+                          child: const Icon(Icons.edit_rounded, size: 16, color: AppColors.primary),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      '₹${spent.toStringAsFixed(0)} of ₹${target.toStringAsFixed(0)}',
+                      style: TextStyle(
+                        color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: progressColor.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  '${pct.toStringAsFixed(0)}%',
+                  style: TextStyle(color: progressColor, fontWeight: FontWeight.bold, fontSize: 12),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.delete_outline_rounded, size: 20, color: AppColors.error),
+                tooltip: 'Delete Category Budget',
+                onPressed: () {
+                  budgetsState.deleteCategoryBudget(name);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Deleted budget category "$name"')),
+                  );
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: LinearProgressIndicator(
+              value: (pct / 100).clamp(0.0, 1.0),
+              minHeight: 8,
+              backgroundColor: isDark ? AppColors.darkSurface : AppColors.surfaceVariant,
+              valueColor: AlwaysStoppedAnimation<Color>(progressColor),
+            ),
+          ),
+          if (status == BudgetStatus.exceeded)
+            const Padding(
+              padding: EdgeInsets.only(top: 8.0),
+              child: Text(
+                '⚠️ Budget limit exceeded!',
+                style: TextStyle(color: AppColors.error, fontSize: 12, fontWeight: FontWeight.w500),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyCategoryBudgetState(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(24),
+      alignment: Alignment.center,
+      child: const Column(
+        children: [
+          Icon(Icons.pie_chart_outline_rounded, size: 48, color: AppColors.lightTextSecondary),
+          SizedBox(height: 8),
+          Text(
+            'No category budgets set.\nTap "+ New Category" to create one or add expenses!',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppColors.lightTextSecondary, fontSize: 13),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptySavingsGoalCard(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(24),
+      alignment: Alignment.center,
+      child: const Column(
+        children: [
+          Icon(Icons.flag_outlined, size: 48, color: AppColors.lightTextSecondary),
+          SizedBox(height: 8),
+          Text(
+            'No savings goals set.\nTap "+ New Goal" to create one!',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppColors.lightTextSecondary, fontSize: 13),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSavingsGoalCard(BuildContext context, SavingsGoalEntity goal, SavingsState savingsState, bool isDark) {
+    final progress = (goal.currentAmount / goal.targetAmount).clamp(0.0, 1.0);
+    final emoji = Categories.categoryIcons[goal.categoryName] ?? '🎯';
+    final targetDate = goal.projectedCompletionDate != null
+        ? 'Target: ${goal.projectedCompletionDate!.month}/${goal.projectedCompletionDate!.year}'
+        : 'Target Date';
+
+    return InkWell(
+      onTap: () => _showDepositBottomSheet(context, goal),
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: isDark ? AppColors.darkCardBackground : AppColors.lightCardBackground,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isDark ? AppColors.darkDividerColor : AppColors.lightDividerColor,
+          ),
+        ),
+        child: Row(
+          children: [
+            Stack(
+              alignment: Alignment.center,
+              children: [
+                SizedBox(
+                  width: 54,
+                  height: 54,
+                  child: CircularProgressIndicator(
+                    value: progress,
+                    strokeWidth: 5,
+                    backgroundColor: isDark ? AppColors.darkSurface : AppColors.surfaceVariant,
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      goal.status == SavingsGoalStatus.completed ? Colors.green : AppColors.primary,
+                    ),
+                  ),
+                ),
+                Text(emoji, style: const TextStyle(fontSize: 22)),
+              ],
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    goal.categoryName,
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '₹${goal.currentAmount.toStringAsFixed(0)} / ₹${goal.targetAmount.toStringAsFixed(0)}',
+                    style: TextStyle(
+                      color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                      fontSize: 13,
+                    ),
+                  ),
+                  Text(
+                    targetDate,
+                    style: const TextStyle(color: AppColors.primary, fontSize: 12, fontWeight: FontWeight.w500),
+                  ),
+                ],
+              ),
+            ),
+            Column(
+              children: [
+                Text(
+                  '${(progress * 100).toStringAsFixed(0)}%',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                    color: goal.status == SavingsGoalStatus.completed ? Colors.green : AppColors.primary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Text(
+                    '+ Deposit',
+                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppColors.primary),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class AddCategoryBudgetBottomSheet extends StatefulWidget {
+  const AddCategoryBudgetBottomSheet({super.key});
+
+  @override
+  State<AddCategoryBudgetBottomSheet> createState() => _AddCategoryBudgetBottomSheetState();
+}
+
+class _AddCategoryBudgetBottomSheetState extends State<AddCategoryBudgetBottomSheet> {
+  final _formKey = GlobalKey<FormState>();
+  final nameController = TextEditingController();
+  final targetController = TextEditingController();
+
+  void _saveCategoryBudget() {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    final name = nameController.text.trim();
+    final target = double.tryParse(targetController.text) ?? 5000.0;
+
+    BudgetsProvider.of(context).addCategoryBudget(name, target);
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('🎉 Added New Budget Category: "$name" (Limit: ₹${target.toStringAsFixed(0)})'),
+        backgroundColor: AppColors.primary,
+      ),
+    );
+
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(
+        top: 24,
+        left: 20,
+        right: 20,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      child: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('➕ Create New Budget Category', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: nameController,
+              decoration: const InputDecoration(
+                labelText: 'Category Name',
+                hintText: 'e.g. Cafes, Gym, Pet Care, Gaming',
+                prefixIcon: Icon(Icons.category_rounded),
+              ),
+              validator: (val) => val == null || val.trim().isEmpty ? 'Enter category name' : null,
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: targetController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: 'Monthly Budget Limit',
+                prefixText: '₹ ',
+                hintText: 'e.g. 5000',
+                prefixIcon: Icon(Icons.attach_money_rounded),
+              ),
+              validator: (val) {
+                if (val == null || val.trim().isEmpty) return 'Enter budget limit';
+                final num = double.tryParse(val);
+                if (num == null || num <= 0) return 'Enter valid limit > 0';
+                return null;
+              },
+            ),
+            const SizedBox(height: 24),
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: ElevatedButton(
+                onPressed: _saveCategoryBudget,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                ),
+                child: const Text('Save Category Budget', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class EditCategoryBudgetBottomSheet extends StatefulWidget {
+  const EditCategoryBudgetBottomSheet({
+    super.key,
+    required this.categoryName,
+    required this.currentTarget,
+  });
+
+  final String categoryName;
+  final double currentTarget;
+
+  @override
+  State<EditCategoryBudgetBottomSheet> createState() => _EditCategoryBudgetBottomSheetState();
+}
+
+class _EditCategoryBudgetBottomSheetState extends State<EditCategoryBudgetBottomSheet> {
+  late TextEditingController targetController;
+
+  @override
+  void initState() {
+    super.initState();
+    targetController = TextEditingController(text: widget.currentTarget.toStringAsFixed(0));
+  }
+
+  @override
+  void dispose() {
+    targetController.dispose();
+    super.dispose();
+  }
+
+  void _saveNewBudgetLimit() {
+    final amt = double.tryParse(targetController.text) ?? 0.0;
+    if (amt <= 0) return;
+
+    BudgetsProvider.of(context).setCategoryBudget(widget.categoryName, amt);
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('🎉 Updated "${widget.categoryName}" Budget Limit to ₹${amt.toStringAsFixed(0)}!'),
+        backgroundColor: AppColors.primary,
+      ),
+    );
+
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final emoji = Categories.categoryIcons[widget.categoryName] ?? '📌';
+
+    return Padding(
+      padding: EdgeInsets.only(
+        top: 24,
+        left: 20,
+        right: 20,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(emoji, style: const TextStyle(fontSize: 24)),
+              const SizedBox(width: 8),
+              Text('Edit Budget: ${widget.categoryName}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            ],
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: targetController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+            decoration: const InputDecoration(
+              labelText: 'Monthly Budget Limit',
+              prefixText: '₹ ',
+            ),
+          ),
+          const SizedBox(height: 20),
+          SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: ElevatedButton.icon(
+              onPressed: _saveNewBudgetLimit,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              ),
+              icon: const Icon(Icons.check_circle_rounded),
+              label: const Text('Update Budget Limit', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class DepositMoneyBottomSheet extends StatefulWidget {
+  const DepositMoneyBottomSheet({super.key, required this.goal});
+
+  final SavingsGoalEntity goal;
+
+  @override
+  State<DepositMoneyBottomSheet> createState() => _DepositMoneyBottomSheetState();
+}
+
+class _DepositMoneyBottomSheetState extends State<DepositMoneyBottomSheet> {
+  final depositController = TextEditingController(text: '1000');
+
+  void _confirmDeposit() {
+    final amt = double.tryParse(depositController.text) ?? 0.0;
+    if (amt <= 0) return;
+
+    SavingsProvider.of(context).depositToGoal(widget.goal.id, amt);
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('🎉 Deposited ₹${amt.toStringAsFixed(0)} to "${widget.goal.categoryName}"!'),
+        backgroundColor: Colors.green,
+      ),
+    );
+
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(
+        top: 24,
+        left: 20,
+        right: 20,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('💰 Deposit Savings: ${widget.goal.categoryName}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: depositController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+            decoration: const InputDecoration(
+              labelText: 'Deposit Amount',
+              prefixText: '₹ ',
+            ),
+          ),
+          const SizedBox(height: 20),
+          SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: ElevatedButton.icon(
+              onPressed: _confirmDeposit,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.green,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              ),
+              icon: const Icon(Icons.savings_rounded),
+              label: const Text('Add Savings Deposit', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class AddSavingsGoalBottomSheet extends StatefulWidget {
+  const AddSavingsGoalBottomSheet({super.key});
+
+  @override
+  State<AddSavingsGoalBottomSheet> createState() => _AddSavingsGoalBottomSheetState();
+}
+
+class _AddSavingsGoalBottomSheetState extends State<AddSavingsGoalBottomSheet> {
+  final _formKey = GlobalKey<FormState>();
+  final titleController = TextEditingController();
+  final targetController = TextEditingController();
+  final initialSavedController = TextEditingController(text: '0');
+
+  void _saveGoal() {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    final target = double.tryParse(targetController.text) ?? 50000.0;
+    final initialSaved = double.tryParse(initialSavedController.text) ?? 0.0;
+
+    final newGoal = SavingsGoalEntity(
+      id: DBUtils.generateId(),
+      categoryId: categoryIdForCategory(titleController.text.trim()),
+      categoryName: titleController.text.trim(),
+      currentAmount: initialSaved,
+      targetAmount: target,
+      projectedCompletionDate: DateTime.now().add(const Duration(days: 180)),
+      status: SavingsGoalStatus.active,
+    );
+
+    SavingsProvider.of(context).addGoal(newGoal);
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('🎯 Created New Goal: "${newGoal.categoryName}" (Target: ₹${target.toStringAsFixed(0)})'),
+        backgroundColor: AppColors.primary,
+      ),
+    );
+
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(
+        top: 24,
+        left: 20,
+        right: 20,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      child: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('🎯 Create New Savings Goal', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: titleController,
+              decoration: const InputDecoration(
+                labelText: 'Goal Title',
+                hintText: 'e.g. New Car, House Deposit, Bike',
+                prefixIcon: Icon(Icons.flag_rounded),
+              ),
+              validator: (val) => val == null || val.trim().isEmpty ? 'Enter goal name' : null,
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: targetController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: 'Target Amount',
+                prefixText: '₹ ',
+                hintText: 'e.g. 50000',
+                prefixIcon: Icon(Icons.track_changes_rounded),
+              ),
+              validator: (val) {
+                if (val == null || val.trim().isEmpty) return 'Enter target amount';
+                final num = double.tryParse(val);
+                if (num == null || num <= 0) return 'Enter valid target > 0';
+                return null;
+              },
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: initialSavedController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: 'Initial Saved Amount (Optional)',
+                prefixText: '₹ ',
+                hintText: '0',
+                prefixIcon: Icon(Icons.savings_rounded),
+              ),
+            ),
+            const SizedBox(height: 24),
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: ElevatedButton(
+                onPressed: _saveGoal,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                ),
+                child: const Text('Save New Goal', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

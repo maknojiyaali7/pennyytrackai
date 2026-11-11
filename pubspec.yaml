@@ -1,0 +1,63 @@
+name: pennyytrackai
+description: "AI-Powered Personal Finance Tracking Application"
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.8.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  cupertino_icons: ^1.0.8
+
+  # Typography
+  google_fonts: ^6.2.1
+
+  # State Management
+  flutter_riverpod: ^3.0.3
+  riverpod_annotation: ^3.0.3
+
+  # Database - Drift packages
+  drift: ^2.16.0
+  drift_dev: ^2.24.0
+  drift_sqflite: ^2.0.1
+  sqflite: ^2.2.4+6
+  path_provider: ^2.1.2
+  sqlite3_flutter_libs: ^0.5.0
+
+  # HTTP & Network
+  dio: ^5.4.3
+
+  # Utilities
+  intl: ^0.19.0
+  uuid: ^4.3.3
+  share_plus: ^10.1.4
+  image_picker: ^1.0.7
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  flutter_lints: ^5.0.0
+  flutter_launcher_icons: ^0.14.3
+
+  # Code Generation
+  build_runner: ^2.4.9
+  riverpod_generator: ^3.0.3
+
+flutter_launcher_icons:
+  android: "ic_launcher"
+  ios: true
+  image_path: "assets/images/PennyTrack_AI_Wallet_Icon.png"
+  min_sdk_android: 21
+  remove_alpha_ios: true
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/images/
+    - assets/icon/

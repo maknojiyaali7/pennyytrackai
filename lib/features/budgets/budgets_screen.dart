@@ -951,7 +951,9 @@ class _AddSavingsGoalBottomSheetState extends State<AddSavingsGoalBottomSheet> {
       categoryName: titleController.text.trim(),
       currentAmount: initialSaved,
       targetAmount: target,
-      status: SavingsGoalStatus.active,
+      status: initialSaved >= target
+          ? SavingsGoalStatus.completed
+          : SavingsGoalStatus.active,
     );
 
     setState(() => _isSaving = true);

@@ -1,33 +1,20 @@
 import 'package:pennyytrackai/core/constants/category_constants.dart' as cat;
 
-/// Represents a financial transaction (income or expense)
+/// Represents a financial transaction (income or expense).
 class TransactionEntity {
   final String id;
   final DateTime timestamp;
-  
-  /// Amount - positive for income, negative for expense
+
+  /// Positive for income, negative for expense, zero for neither.
   final double amount;
-  
-  /// Category of the transaction
+
   final String categoryName;
   final String categoryId;
-  
-  /// Description/notes for the transaction
   final String notes;
-  
-  /// Payment method (Cash, Card, UPI, Netbanking)
   final String paymentMethod;
-  
-  /// Location where transaction occurred
   final String location;
-  
-  /// Transaction status
   final TransactionStatus status;
-  
-  /// Link to receipt file (optional)
   final String? receiptPath;
-  
-  /// AI-generated insights/tag for this transaction
   final String? aiInsight;
 
   const TransactionEntity({
@@ -44,17 +31,15 @@ class TransactionEntity {
     this.aiInsight,
   });
 
-  /// Aliases and helper getters for screen compatibility
   DateTime get createdAt => timestamp;
   DateTime get date => timestamp;
   String get name => notes.isNotEmpty ? notes : categoryName;
   String get note => notes;
-  bool get isIncome => amount > 0 || categoryName.toLowerCase().contains('income');
-  bool get isExpense => !isIncome;
+  bool get isIncome => amount > 0;
+  bool get isExpense => amount < 0;
   double get amountAbsolute => amount.abs();
   String get type => isIncome ? 'income' : 'expend';
 
-  /// Create cash transaction (simple default)
   factory TransactionEntity.cash({
     required String id,
     required DateTime timestamp,
@@ -73,7 +58,6 @@ class TransactionEntity {
     );
   }
 
-  /// Create card transaction
   factory TransactionEntity.card({
     required String id,
     required DateTime timestamp,
@@ -92,7 +76,6 @@ class TransactionEntity {
     );
   }
 
-  /// Create a transaction from raw data
   factory TransactionEntity.fromJson(Map<String, dynamic> json) {
     return TransactionEntity(
       id: json['id'] as String,
@@ -104,7 +87,7 @@ class TransactionEntity {
       paymentMethod: json['paymentMethod'] as String? ?? 'Cash',
       location: json['location'] as String? ?? '',
       status: TransactionStatus.values.firstWhere(
-        (e) => e.name == json['status'],
+        (status) => status.name == json['status'],
         orElse: () => TransactionStatus.confirmed,
       ),
       receiptPath: json['receiptPath'] as String?,
@@ -112,32 +95,25 @@ class TransactionEntity {
     );
   }
 
-  /// Convert to JSON map
-  Map<String, dynamic> toJson() {
-    return <String, dynamic>{
-      'id': id,
-      'timestamp': timestamp.toIso8601String(),
-      'amount': amount,
-      'categoryName': categoryName,
-      'categoryId': categoryId,
-      'notes': notes,
-      'paymentMethod': paymentMethod,
-      'location': location,
-      'status': status.name,
-      'receiptPath': receiptPath,
-      'aiInsight': aiInsight,
-    };
-  }
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'timestamp': timestamp.toIso8601String(),
+        'amount': amount,
+        'categoryName': categoryName,
+        'categoryId': categoryId,
+        'notes': notes,
+        'paymentMethod': paymentMethod,
+        'location': location,
+        'status': status.name,
+        'receiptPath': receiptPath,
+        'aiInsight': aiInsight,
+      };
 
-  /// Get category icon for this transaction
-  String get categoryIcon {
-    return cat.Categories.categoryIcons[categoryName] ?? '❓';
-  }
+  String get categoryIcon =>
+      cat.Categories.categoryIcons[categoryName] ?? '❓';
 
-  /// Get display color for transaction
-  String get categoryColor {
-    return cat.Categories.categoryColors[categoryName] ?? '#9E9E9E';
-  }
+  String get categoryColor =>
+      cat.Categories.categoryColors[categoryName] ?? '#9E9E9E';
 
   @override
   bool operator ==(Object other) =>
@@ -149,7 +125,6 @@ class TransactionEntity {
   @override
   int get hashCode => id.hashCode;
 
-  /// Create copy with new fields (for edits)
   TransactionEntity copyWith({
     String? id,
     DateTime? timestamp,
@@ -180,10 +155,8 @@ class TransactionEntity {
   }
 }
 
-/// Alias for backwards compatibility
 typedef Transaction = TransactionEntity;
 
-/// Transaction List wrapper class
 class TransactionList {
   static List<TransactionEntity> fromMap(
     List<Map<String, dynamic>> maps, {
@@ -204,33 +177,12 @@ class TransactionList {
   }
 }
 
-/// Transaction status tracking
-enum TransactionStatus {
-  pending,      // Awaiting confirmation/receipt
-  confirmed,    // Fully recorded
-  disputed,     // Being reviewed for accuracy
-}
+enum TransactionStatus { pending, confirmed, disputed }
 
-/// Helper function to get category ID from name
 String categoryIdForCategory(String categoryName) {
   return '${categoryName.hashCode.abs()}';
 }
 
-/// Convert to database model map
 extension TransactionEntityExtensions on TransactionEntity {
-  Map<String, dynamic> mapToModel() {
-    return <String, dynamic>{
-      'id': id,
-      'timestamp': timestamp.toIso8601String(),
-      'amount': amount,
-      'categoryName': categoryName,
-      'categoryId': categoryId,
-      'notes': notes,
-      'paymentMethod': paymentMethod,
-      'location': location,
-      'status': status.name,
-      'receiptPath': receiptPath,
-      'aiInsight': aiInsight,
-    };
-  }
+  Map<String, dynamic> mapToModel() => toJson();
 }

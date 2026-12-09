@@ -64,24 +64,35 @@ class BudgetsScreen extends StatelessWidget {
     final categoryBudgetTargets = budgetsState.value;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    // Calculate actual spent per category from live transactions
+    // Monthly budget calculations only include expenses in the current calendar month.
+    final now = DateTime.now();
+    final monthStart = DateTime(now.year, now.month);
+    final nextMonthStart = DateTime(now.year, now.month + 1);
     final categorySpentMap = <String, double>{};
-    for (final t in transactions) {
-      if (t.isExpense) {
-        categorySpentMap[t.categoryName] = (categorySpentMap[t.categoryName] ?? 0) + t.amount.abs();
+    for (final transaction in transactions) {
+      final transactionDate = transaction.createdAt.toLocal();
+      final isInCurrentMonth = !transactionDate.isBefore(monthStart) &&
+          transactionDate.isBefore(nextMonthStart);
+      if (transaction.isExpense && isInCurrentMonth) {
+        categorySpentMap[transaction.categoryName] =
+            (categorySpentMap[transaction.categoryName] ?? 0) +
+                transaction.amount.abs();
       }
     }
 
-    // Automatically combine explicit budget targets AND categories with logged expenses
+    // Keep categories with expenses visible even when no spending limit is configured.
     final allBudgetCategoryNames = <String>{
       ...categoryBudgetTargets.keys,
       ...categorySpentMap.keys,
     };
 
     final budgetEntries = allBudgetCategoryNames.map((catName) {
-      final targetAmount = categoryBudgetTargets[catName] ?? 2000.0; // Default budget cap if not set
+      final hasBudget = categoryBudgetTargets.containsKey(catName);
+      final targetAmount = categoryBudgetTargets[catName] ?? 0.0;
       final spent = categorySpentMap[catName] ?? 0.0;
-      final utilPct = targetAmount > 0 ? ((spent / targetAmount) * 100).clamp(0.0, 100.0) : 0.0;
+      final utilPct = hasBudget && targetAmount > 0
+          ? (spent / targetAmount) * 100
+          : 0.0;
 
       return {
         'name': catName,
@@ -89,6 +100,7 @@ class BudgetsScreen extends StatelessWidget {
         'target': targetAmount,
         'spent': spent,
         'utilPct': utilPct,
+        'hasBudget': hasBudget,
       };
     }).toList();
 
@@ -164,7 +176,9 @@ class BudgetsScreen extends StatelessWidget {
   Widget _buildOverallBudgetSummaryCard(List<Map<String, dynamic>> entries) {
     final totalBudget = entries.fold<double>(0, (sum, item) => sum + (item['target'] as double));
     final totalSpent = entries.fold<double>(0, (sum, item) => sum + (item['spent'] as double));
-    final progress = totalBudget > 0 ? (totalSpent / totalBudget).clamp(0.0, 1.0) : 0.0;
+    final progress = totalBudget > 0
+        ? (totalSpent / totalBudget).clamp(0.0, 1.0)
+        : 0.0;
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -219,7 +233,9 @@ class BudgetsScreen extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            '${(progress * 100).toStringAsFixed(0)}% used • ₹${(totalBudget - totalSpent).clamp(0, double.infinity).toStringAsFixed(0)} remaining',
+            totalBudget > 0
+                ? '${(progress * 100).toStringAsFixed(0)}% used • ₹${(totalBudget - totalSpent).clamp(0, double.infinity).toStringAsFixed(0)} remaining'
+                : 'No category limits configured yet',
             style: const TextStyle(color: Colors.white70, fontSize: 12),
           ),
         ],
@@ -233,13 +249,14 @@ class BudgetsScreen extends StatelessWidget {
     final target = item['target'] as double;
     final spent = item['spent'] as double;
     final pct = item['utilPct'] as double;
+    final hasBudget = item['hasBudget'] as bool;
 
     Color progressColor = Colors.green;
     BudgetStatus status = BudgetStatus.active;
-    if (pct >= 100) {
+    if (hasBudget && pct >= 100) {
       progressColor = AppColors.error;
       status = BudgetStatus.exceeded;
-    } else if (pct >= 75) {
+    } else if (hasBudget && pct >= 75) {
       progressColor = Colors.orange;
       status = BudgetStatus.warning;
     }
@@ -283,7 +300,9 @@ class BudgetsScreen extends StatelessWidget {
                       ],
                     ),
                     Text(
-                      '₹${spent.toStringAsFixed(0)} of ₹${target.toStringAsFixed(0)}',
+                      hasBudget
+                          ? '₹${spent.toStringAsFixed(0)} of ₹${target.toStringAsFixed(0)}'
+                          : '₹${spent.toStringAsFixed(0)} spent • No limit set',
                       style: TextStyle(
                         color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
                         fontSize: 13,
@@ -292,17 +311,23 @@ class BudgetsScreen extends StatelessWidget {
                   ],
                 ),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: progressColor.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(12),
+              if (hasBudget)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: progressColor.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    '${pct.toStringAsFixed(0)}%',
+                    style: TextStyle(color: progressColor, fontWeight: FontWeight.bold, fontSize: 12),
+                  ),
+                )
+              else
+                const Text(
+                  'Unbudgeted',
+                  style: TextStyle(fontSize: 11, color: AppColors.lightTextSecondary),
                 ),
-                child: Text(
-                  '${pct.toStringAsFixed(0)}%',
-                  style: TextStyle(color: progressColor, fontWeight: FontWeight.bold, fontSize: 12),
-                ),
-              ),
               IconButton(
                 icon: const Icon(Icons.delete_outline_rounded, size: 20, color: AppColors.error),
                 tooltip: 'Delete Category Budget',
@@ -316,15 +341,16 @@ class BudgetsScreen extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: LinearProgressIndicator(
-              value: (pct / 100).clamp(0.0, 1.0),
-              minHeight: 8,
-              backgroundColor: isDark ? AppColors.darkSurface : AppColors.surfaceVariant,
-              valueColor: AlwaysStoppedAnimation<Color>(progressColor),
+          if (hasBudget)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(
+                value: (pct / 100).clamp(0.0, 1.0),
+                minHeight: 8,
+                backgroundColor: isDark ? AppColors.darkSurface : AppColors.surfaceVariant,
+                valueColor: AlwaysStoppedAnimation<Color>(progressColor),
+              ),
             ),
-          ),
           if (status == BudgetStatus.exceeded)
             const Padding(
               padding: EdgeInsets.only(top: 8.0),

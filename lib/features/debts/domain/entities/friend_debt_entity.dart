@@ -1,12 +1,11 @@
-/// Represents a Lend/Borrow money record with a friend
+/// A money lent to or borrowed from another person.
 class FriendDebtEntity {
   final String id;
   final String friendName;
-  
-  /// Positive if you LENT money (Friend owes you)
-  /// Negative if you BORROWED money (You owe friend)
+
+  /// Original principal. Always stored as a positive amount.
   final double amount;
-  
+  final double repaidAmount;
   final String description;
   final DateTime date;
   final bool isSettled;
@@ -16,20 +15,25 @@ class FriendDebtEntity {
     required this.id,
     required this.friendName,
     required this.amount,
+    this.repaidAmount = 0,
     required this.description,
     required this.date,
     this.isSettled = false,
     required this.type,
   });
 
-  bool get isLent => type == DebtType.lent || amount > 0;
-  bool get isBorrowed => !isLent;
-  double get absoluteAmount => amount.abs();
+  bool get isLent => type == DebtType.lent;
+  bool get isBorrowed => type == DebtType.borrowed;
+  double get principalAmount => amount.abs();
+  double get remainingAmount =>
+      (principalAmount - repaidAmount).clamp(0.0, principalAmount);
+  double get absoluteAmount => remainingAmount;
 
   FriendDebtEntity copyWith({
     String? id,
     String? friendName,
     double? amount,
+    double? repaidAmount,
     String? description,
     DateTime? date,
     bool? isSettled,
@@ -39,6 +43,7 @@ class FriendDebtEntity {
       id: id ?? this.id,
       friendName: friendName ?? this.friendName,
       amount: amount ?? this.amount,
+      repaidAmount: repaidAmount ?? this.repaidAmount,
       description: description ?? this.description,
       date: date ?? this.date,
       isSettled: isSettled ?? this.isSettled,
@@ -48,6 +53,6 @@ class FriendDebtEntity {
 }
 
 enum DebtType {
-  lent,     // Money given / Friend owes you
-  borrowed, // Money taken / You owe friend
+  lent,
+  borrowed,
 }

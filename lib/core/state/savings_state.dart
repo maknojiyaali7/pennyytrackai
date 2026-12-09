@@ -8,7 +8,7 @@ import '../../features/savings/domain/services/savings_calculator.dart';
 class SavingsState extends ValueNotifier<List<SavingsGoalEntity>> {
   final SavingsStore _repository;
 
-  late final Future<void> ready;
+  late Future<void> ready;
   Object? loadError;
   bool isLoading = true;
 
@@ -18,7 +18,13 @@ class SavingsState extends ValueNotifier<List<SavingsGoalEntity>> {
     ready = loadGoals();
   }
 
-  Future<void> loadGoals() async {
+  Future<void> loadGoals() {
+    final future = _loadGoals();
+    ready = future;
+    return future;
+  }
+
+  Future<void> _loadGoals() async {
     isLoading = true;
     loadError = null;
     notifyListeners();

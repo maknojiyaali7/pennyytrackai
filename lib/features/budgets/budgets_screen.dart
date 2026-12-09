@@ -796,7 +796,13 @@ class _DepositMoneyBottomSheetState extends State<DepositMoneyBottomSheet> {
 
   Future<void> _confirmDeposit() async {
     final amt = double.tryParse(depositController.text) ?? 0.0;
-    if (_isSaving || !amt.isFinite || amt <= 0) return;
+    if (_isSaving) return;
+    if (!amt.isFinite || amt <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a valid deposit amount greater than zero.')),
+      );
+      return;
+    }
 
     setState(() => _isSaving = true);
     try {

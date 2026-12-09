@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/constants/category_constants.dart';
 import '../../core/state/debts_state.dart';
@@ -58,7 +59,7 @@ class HomeScreen extends StatelessWidget {
             const SizedBox(height: 16),
 
             // Glassmorphic Hero Balance Card
-            _buildBalanceHeroCard(context, balance),
+            _buildBalanceHeroCard(context, balance: balance, income: income, expense: expense),
             const SizedBox(height: 16),
 
             // Income & Expense Summary Cards
@@ -133,6 +134,9 @@ class HomeScreen extends StatelessWidget {
   }
 
   Widget _buildPersonalizedHeader(BuildContext context, bool isDark) {
+    final now = DateTime.now();
+    final currentMonthYear = DateFormat('MMM yyyy').format(now);
+
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
@@ -196,11 +200,11 @@ class HomeScreen extends StatelessWidget {
                 color: isDark ? AppColors.darkSurface : AppColors.lightDividerColor,
                 borderRadius: BorderRadius.circular(20),
               ),
-              child: const Row(
+              child: Row(
                 children: [
-                  Icon(Icons.calendar_today_rounded, size: 12, color: AppColors.primary),
-                  SizedBox(width: 4),
-                  Text('Nov 2026', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  const Icon(Icons.calendar_today_rounded, size: 12, color: AppColors.primary),
+                  const SizedBox(width: 4),
+                  Text(currentMonthYear, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                 ],
               ),
             ),
@@ -210,7 +214,16 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildBalanceHeroCard(BuildContext context, double balance) {
+  Widget _buildBalanceHeroCard(
+    BuildContext context, {
+    required double balance,
+    required double income,
+    required double expense,
+  }) {
+    // Dynamic savings rate calculation
+    final savingsPct = income > 0 ? (((income - expense) / income) * 100).clamp(-100.0, 100.0) : 0.0;
+    final isPositive = savingsPct >= 0;
+
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
@@ -238,20 +251,28 @@ class HomeScreen extends StatelessWidget {
                 'Total Net Balance',
                 style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w500),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: Colors.white24,
-                  borderRadius: BorderRadius.circular(12),
+              if (income > 0)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        isPositive ? Icons.trending_up_rounded : Icons.trending_down_rounded,
+                        color: isPositive ? Colors.greenAccent : AppColors.expenseRed,
+                        size: 14,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${isPositive ? '+' : ''}${savingsPct.toStringAsFixed(1)}% Saved',
+                        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                      ),
+                    ],
+                  ),
                 ),
-                child: const Row(
-                  children: [
-                    Icon(Icons.trending_up_rounded, color: Colors.greenAccent, size: 14),
-                    SizedBox(width: 4),
-                    Text('+14.2%', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
-                  ],
-                ),
-              ),
             ],
           ),
           const SizedBox(height: 8),

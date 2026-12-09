@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import 'core/backup/backup_sheet.dart';
 import 'core/constants/app_constants.dart';
 import 'core/state/budgets_state.dart';
 import 'core/state/debts_state.dart';
@@ -160,6 +161,31 @@ class _PennyTrackScaffoldState extends State<PennyTrackScaffold> {
           ),
         ),
         actions: [
+          IconButton(
+            icon: Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: isDark ? AppColors.darkSurface : AppColors.lightDividerColor,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.cloud_sync_rounded,
+                size: 20,
+                color: AppColors.primary,
+              ),
+            ),
+            tooltip: 'Backup & Restore Data',
+            onPressed: () {
+              showModalBottomSheet(
+                context: context,
+                isScrollControlled: true,
+                shape: const RoundedRectangleBorder(
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                ),
+                builder: (_) => const BackupRestoreSheet(),
+              );
+            },
+          ),
           IconButton(
             icon: Container(
               padding: const EdgeInsets.all(6),

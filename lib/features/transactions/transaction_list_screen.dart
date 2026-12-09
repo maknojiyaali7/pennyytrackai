@@ -59,6 +59,25 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
       body: SafeArea(
         child: Column(
           children: [
+            if (state.isLoading) const LinearProgressIndicator(),
+            if (state.loadError != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Could not load transactions.',
+                        style: TextStyle(color: AppColors.error),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: state.isLoading ? null : state.loadTransactions,
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.all(16.0),
               child: Column(
@@ -124,15 +143,16 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
               ),
             ),
             Expanded(
-              child: filtered.isEmpty
-                  ? const Center(
-                      child: Text(
-                        'No matching transactions found.',
-                        style:
-                            TextStyle(color: AppColors.lightTextSecondary),
-                      ),
-                    )
-                  : ListView.builder(
+              child: state.isLoading && filtered.isEmpty
+                  ? const Center(child: CircularProgressIndicator())
+                  : filtered.isEmpty
+                      ? const Center(
+                          child: Text(
+                            'No matching transactions found.',
+                            style: TextStyle(color: AppColors.lightTextSecondary),
+                          ),
+                        )
+                      : ListView.builder(
                       padding: const EdgeInsets.only(
                         left: 16,
                         right: 16,
@@ -266,9 +286,9 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
                     ? AppColors.darkTextSecondary
                     : AppColors.lightTextSecondary,
               ),
-              onSelected: (action) {
+              onSelected: (action) async {
                 if (action == 'edit') {
-                  Navigator.of(context).push(
+                  await Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => AddTransactionScreen(
                         initialTransaction: tx,
@@ -276,10 +296,21 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
                     ),
                   );
                 } else if (action == 'delete') {
-                  state.deleteTransaction(tx.id);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Deleted "${tx.name}"')),
-                  );
+                  try {
+                    await state.deleteTransaction(tx.id);
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Deleted "${tx.name}"')),
+                    );
+                  } catch (error) {
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Could not delete transaction: $error'),
+                        backgroundColor: AppColors.error,
+                      ),
+                    );
+                  }
                 }
               },
               itemBuilder: (context) => [

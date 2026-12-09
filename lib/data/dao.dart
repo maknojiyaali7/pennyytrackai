@@ -137,6 +137,9 @@ class MyDatabase {
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       )''',
+      'CREATE INDEX IF NOT EXISTS idx_budgets_period_category ON budgets(start_period, end_period, category_name)',
+      'CREATE INDEX IF NOT EXISTS idx_savings_deposits_goal_date ON savings_deposits(goal_id, date)',
+      'CREATE INDEX IF NOT EXISTS idx_debt_repayments_debt_date ON debt_repayments(debt_id, date)',
     ];
 
     for (final statement in statements) {
@@ -162,6 +165,10 @@ class MyDatabase {
     await database.execute(
       "UPDATE savings_goals SET goal_uid = 'legacy-' || id "
       "WHERE goal_uid IS NULL OR goal_uid = ''",
+    );
+    await database.execute(
+      'CREATE INDEX IF NOT EXISTS idx_savings_goals_goal_uid '
+      'ON savings_goals(goal_uid)',
     );
 
     final transactionColumns = await database.rawQuery(

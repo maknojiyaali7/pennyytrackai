@@ -179,8 +179,14 @@ class TransactionList {
 
 enum TransactionStatus { pending, confirmed, disputed }
 
+/// Stable category identifier that remains the same across app launches.
 String categoryIdForCategory(String categoryName) {
-  return '${categoryName.hashCode.abs()}';
+  final normalized = categoryName.trim().toLowerCase();
+  var hash = 0x811c9dc5;
+  for (final codeUnit in normalized.codeUnits) {
+    hash = ((hash ^ codeUnit) * 0x01000193) & 0xffffffff;
+  }
+  return hash.toString();
 }
 
 extension TransactionEntityExtensions on TransactionEntity {

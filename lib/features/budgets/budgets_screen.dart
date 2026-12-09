@@ -109,9 +109,21 @@ class BudgetsScreen extends StatelessWidget {
             if (budgetsState.loadError != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
-                child: Text(
-                  'Could not load saved budgets. Please retry after checking local storage.',
-                  style: TextStyle(color: AppColors.error),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Could not load saved budgets.',
+                        style: TextStyle(color: AppColors.error),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: budgetsState.isLoading
+                          ? null
+                          : budgetsState.loadBudgets,
+                      child: const Text('Retry'),
+                    ),
+                  ],
                 ),
               ),
 

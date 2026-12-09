@@ -105,6 +105,16 @@ class BudgetsScreen extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (budgetsState.isLoading) const LinearProgressIndicator(),
+            if (budgetsState.loadError != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(
+                  'Could not load saved budgets. Please retry after checking local storage.',
+                  style: TextStyle(color: AppColors.error),
+                ),
+              ),
+
             // Overall Monthly Budget Summary Card
             _buildOverallBudgetSummaryCard(budgetEntries),
             const SizedBox(height: 24),
@@ -322,11 +332,22 @@ class BudgetsScreen extends StatelessWidget {
               IconButton(
                 icon: const Icon(Icons.delete_outline_rounded, size: 20, color: AppColors.error),
                 tooltip: 'Delete Category Budget',
-                onPressed: () {
-                  budgetsState.deleteCategoryBudget(name);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Deleted budget category "$name"')),
-                  );
+                onPressed: () async {
+                  try {
+                    await budgetsState.deleteCategoryBudget(name);
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Deleted budget category "$name"')),
+                    );
+                  } catch (error) {
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Could not delete budget: $error'),
+                        backgroundColor: AppColors.error,
+                      ),
+                    );
+                  }
                 },
               ),
             ],
@@ -501,23 +522,43 @@ class _AddCategoryBudgetBottomSheetState extends State<AddCategoryBudgetBottomSh
   final _formKey = GlobalKey<FormState>();
   final nameController = TextEditingController();
   final targetController = TextEditingController();
+  bool _isSaving = false;
 
-  void _saveCategoryBudget() {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+  @override
+  void dispose() {
+    nameController.dispose();
+    targetController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveCategoryBudget() async {
+    if (_isSaving || !(_formKey.currentState?.validate() ?? false)) return;
 
     final name = nameController.text.trim();
-    final target = double.tryParse(targetController.text) ?? 5000.0;
+    final target = double.tryParse(targetController.text) ?? 0.0;
+    setState(() => _isSaving = true);
 
-    BudgetsProvider.of(context).addCategoryBudget(name, target);
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('🎉 Added New Budget Category: "$name" (Limit: ₹${target.toStringAsFixed(0)})'),
-        backgroundColor: AppColors.primary,
-      ),
-    );
-
-    Navigator.pop(context);
+    try {
+      await BudgetsProvider.of(context).addCategoryBudget(name, target);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Added budget for "$name" (Limit: ₹${target.toStringAsFixed(0)})'),
+          backgroundColor: AppColors.primary,
+        ),
+      );
+      Navigator.pop(context);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not save budget: $error'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
   }
 
   @override
@@ -568,13 +609,19 @@ class _AddCategoryBudgetBottomSheetState extends State<AddCategoryBudgetBottomSh
               width: double.infinity,
               height: 48,
               child: ElevatedButton(
-                onPressed: _saveCategoryBudget,
+                onPressed: _isSaving ? null : _saveCategoryBudget,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.primary,
                   foregroundColor: Colors.white,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                 ),
-                child: const Text('Save Category Budget', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                child: _isSaving
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('Save Category Budget', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
               ),
             ),
           ],
@@ -613,20 +660,37 @@ class _EditCategoryBudgetBottomSheetState extends State<EditCategoryBudgetBottom
     super.dispose();
   }
 
-  void _saveNewBudgetLimit() {
+  bool _isSaving = false;
+
+  Future<void> _saveNewBudgetLimit() async {
     final amt = double.tryParse(targetController.text) ?? 0.0;
-    if (amt <= 0) return;
+    if (_isSaving || !amt.isFinite || amt <= 0) return;
 
-    BudgetsProvider.of(context).setCategoryBudget(widget.categoryName, amt);
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('🎉 Updated "${widget.categoryName}" Budget Limit to ₹${amt.toStringAsFixed(0)}!'),
-        backgroundColor: AppColors.primary,
-      ),
-    );
-
-    Navigator.pop(context);
+    setState(() => _isSaving = true);
+    try {
+      await BudgetsProvider.of(context).setCategoryBudget(
+        widget.categoryName,
+        amt,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Updated "${widget.categoryName}" Budget Limit to ₹${amt.toStringAsFixed(0)}'),
+          backgroundColor: AppColors.primary,
+        ),
+      );
+      Navigator.pop(context);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not update budget: $error'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
   }
 
   @override
@@ -666,14 +730,20 @@ class _EditCategoryBudgetBottomSheetState extends State<EditCategoryBudgetBottom
             width: double.infinity,
             height: 48,
             child: ElevatedButton.icon(
-              onPressed: _saveNewBudgetLimit,
+              onPressed: _isSaving ? null : _saveNewBudgetLimit,
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.primary,
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
               ),
               icon: const Icon(Icons.check_circle_rounded),
-              label: const Text('Update Budget Limit', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              label: _isSaving
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Update Budget Limit', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
             ),
           ),
         ],

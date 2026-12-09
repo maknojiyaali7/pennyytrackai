@@ -432,3 +432,211 @@ class _SimpleAddDebtBottomSheetState extends State<SimpleAddDebtBottomSheet> {
     );
   }
 }
+
+class DebtRepaymentBottomSheet extends StatefulWidget {
+  const DebtRepaymentBottomSheet({super.key, required this.debt});
+
+  final FriendDebtEntity debt;
+
+  @override
+  State<DebtRepaymentBottomSheet> createState() =>
+      _DebtRepaymentBottomSheetState();
+}
+
+class _DebtRepaymentBottomSheetState extends State<DebtRepaymentBottomSheet> {
+  late final TextEditingController amountController;
+  final noteController = TextEditingController();
+  bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    amountController = TextEditingController(
+      text: widget.debt.remainingAmount.toStringAsFixed(2),
+    );
+  }
+
+  @override
+  void dispose() {
+    amountController.dispose();
+    noteController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveRepayment() async {
+    final amount = double.tryParse(amountController.text) ?? 0;
+    if (_isSaving || !amount.isFinite || amount <= 0) return;
+    if (amount > widget.debt.remainingAmount) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Maximum repayment is ₹${widget.debt.remainingAmount.toStringAsFixed(2)}.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isSaving = true);
+    try {
+      await DebtsProvider.of(context).recordRepayment(
+        widget.debt.id,
+        amount,
+        note: noteController.text.trim(),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            amount >= widget.debt.remainingAmount
+                ? 'Debt settled with ${widget.debt.friendName}.'
+                : 'Repayment of ₹${amount.toStringAsFixed(0)} saved.',
+          ),
+          backgroundColor: Colors.green,
+        ),
+      );
+      Navigator.pop(context);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not save repayment: $error'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final historyFuture =
+        DebtsProvider.of(context).loadRepaymentHistory(widget.debt.id);
+
+    return Padding(
+      padding: EdgeInsets.only(
+        top: 24,
+        left: 20,
+        right: 20,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Repayment with ${widget.debt.friendName}',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Outstanding: ₹${widget.debt.remainingAmount.toStringAsFixed(2)}',
+              style: const TextStyle(
+                color: AppColors.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: amountController,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: 'Repayment Amount',
+                prefixText: '₹ ',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: noteController,
+              decoration: const InputDecoration(
+                labelText: 'Note (Optional)',
+                hintText: 'e.g. First installment',
+              ),
+            ),
+            const SizedBox(height: 18),
+            const Text(
+              'Repayment history',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 6),
+            FutureBuilder<List<DebtRepaymentEntity>>(
+              future: historyFuture,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const LinearProgressIndicator();
+                }
+                if (snapshot.hasError) {
+                  return Text(
+                    'Could not load repayment history.',
+                    style: TextStyle(color: AppColors.error),
+                  );
+                }
+                final history =
+                    snapshot.data ?? const <DebtRepaymentEntity>[];
+                if (history.isEmpty) {
+                  return const Text(
+                    'No repayments recorded yet.',
+                    style: TextStyle(fontSize: 12),
+                  );
+                }
+                return Column(
+                  children: history.take(5).map((repayment) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${repayment.date.day}/${repayment.date.month}/${repayment.date.year}  ${repayment.note}',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                          Text(
+                            '₹${repayment.amount.toStringAsFixed(0)}',
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                );
+              },
+            ),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: ElevatedButton(
+                onPressed: _isSaving ? null : _saveRepayment,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+                child: _isSaving
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text(
+                        'Save Repayment',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

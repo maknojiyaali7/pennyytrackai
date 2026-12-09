@@ -26,7 +26,7 @@ class FriendDebtEntity {
   bool get isBorrowed => type == DebtType.borrowed;
   double get principalAmount => amount.abs();
   double get remainingAmount =>
-      (principalAmount - repaidAmount).clamp(0.0, principalAmount);
+      (principalAmount - repaidAmount).clamp(0.0, principalAmount).toDouble();
   double get absoluteAmount => remainingAmount;
 
   FriendDebtEntity copyWith({

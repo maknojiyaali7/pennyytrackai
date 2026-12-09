@@ -4,7 +4,7 @@ import 'package:sqflite/sqflite.dart';
 /// PennyTrack AI Database - Procedural Schema Implementation
 class MyDatabase {
   static const String dbName = 'pennyytrackai.db';
-  static const int schemaVersion = 2;
+  static const int schemaVersion = 3;
   static Database? _database;
 
   /// Initialize the database and repair any missing schema objects.
@@ -67,6 +67,7 @@ class MyDatabase {
       )''',
       '''CREATE TABLE IF NOT EXISTS savings_goals (
         id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+        goal_uid TEXT,
         category_id TEXT NOT NULL,
         category_name TEXT NOT NULL,
         current_amount REAL DEFAULT 0.0 NOT NULL,
@@ -74,6 +75,13 @@ class MyDatabase {
         target_allocation_percentage REAL DEFAULT 5.0,
         projected_completion_date TIMESTAMP,
         status TEXT DEFAULT 'active'
+      )''',
+      '''CREATE TABLE IF NOT EXISTS savings_deposits (
+        id TEXT PRIMARY KEY NOT NULL,
+        goal_id TEXT NOT NULL,
+        amount REAL NOT NULL,
+        date TIMESTAMP NOT NULL,
+        note TEXT NOT NULL DEFAULT ''
       )''',
       '''CREATE TABLE IF NOT EXISTS receipts (
         id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -115,6 +123,22 @@ class MyDatabase {
   /// Add columns introduced after the initial schema without dropping data.
   static Future<void> _ensureSchema(Database database) async {
     await _createTables(database);
+
+    final savingsColumns = await database.rawQuery(
+      'PRAGMA table_info(savings_goals)',
+    );
+    final hasGoalUid = savingsColumns.any(
+      (column) => column['name'] == 'goal_uid',
+    );
+    if (!hasGoalUid) {
+      await database.execute(
+        'ALTER TABLE savings_goals ADD COLUMN goal_uid TEXT',
+      );
+    }
+    await database.execute(
+      "UPDATE savings_goals SET goal_uid = 'legacy-' || id "
+      "WHERE goal_uid IS NULL OR goal_uid = ''",
+    );
 
     final transactionColumns = await database.rawQuery(
       'PRAGMA table_info(transactions)',

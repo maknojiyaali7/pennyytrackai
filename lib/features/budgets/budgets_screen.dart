@@ -681,7 +681,13 @@ class _EditCategoryBudgetBottomSheetState extends State<EditCategoryBudgetBottom
 
   Future<void> _saveNewBudgetLimit() async {
     final amt = double.tryParse(targetController.text) ?? 0.0;
-    if (_isSaving || !amt.isFinite || amt <= 0) return;
+    if (_isSaving) return;
+    if (!amt.isFinite || amt <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a valid budget limit greater than zero.')),
+      );
+      return;
+    }
 
     setState(() => _isSaving = true);
     try {

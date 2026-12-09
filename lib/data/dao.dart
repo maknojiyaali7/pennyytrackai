@@ -8,7 +8,13 @@ class MyDatabase {
   static const int schemaVersion = 2;
   static Database? _database;
 
-  /// Initialize the database and create or migrate tables.
+  /// Initialize the database and repair any missing schema objects.
+  ///
+  /// Some earlier app builds may have left a database file with user_version
+  /// already set but without all expected tables. SQLite will not call
+  /// onCreate/onUpgrade for that state, so we also run the idempotent schema
+  /// check after openDatabase. CREATE TABLE IF NOT EXISTS preserves existing
+  /// rows and does not replace existing tables.
   static Future<Database> init() async {
     if (_database != null) return _database!;
 
@@ -22,27 +28,21 @@ class MyDatabase {
       onUpgrade: _onUpgrade,
     );
 
-    await _database!.execute('''
-      CREATE TABLE IF NOT EXISTS app_settings (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-      );
-    ''');
-
+    await _ensureSchema(_database!);
     return _database!;
   }
 
-  /// Create the complete schema for a fresh installation.
-  static Future<void> _onCreate(Database database, int version) async {
-    await database.execute('''
-      CREATE TABLE IF NOT EXISTS categories (
+  /// Create each table separately so one multi-statement SQL call cannot
+  /// prevent later tables from being created.
+  static Future<void> _createTables(Database database) async {
+    final statements = <String>[
+      '''CREATE TABLE IF NOT EXISTS categories (
         id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
         name TEXT NOT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
         is_system_category INTEGER NOT NULL DEFAULT 0
-      );
-
-      CREATE TABLE IF NOT EXISTS budgets (
+      )''',
+      '''CREATE TABLE IF NOT EXISTS budgets (
         id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
         category_id TEXT NOT NULL,
         category_name TEXT NOT NULL,
@@ -52,9 +52,8 @@ class MyDatabase {
         actual_amount REAL DEFAULT 0.0,
         utilization_percentage INTEGER DEFAULT 0,
         status TEXT DEFAULT 'active'
-      );
-
-      CREATE TABLE IF NOT EXISTS transactions (
+      )''',
+      '''CREATE TABLE IF NOT EXISTS transactions (
         id TEXT PRIMARY KEY,
         timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
         amount REAL NOT NULL,
@@ -66,9 +65,8 @@ class MyDatabase {
         status TEXT DEFAULT 'completed',
         receipt_path TEXT,
         ai_insight TEXT
-      );
-
-      CREATE TABLE IF NOT EXISTS savings_goals (
+      )''',
+      '''CREATE TABLE IF NOT EXISTS savings_goals (
         id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
         category_id TEXT NOT NULL,
         category_name TEXT NOT NULL,
@@ -77,9 +75,8 @@ class MyDatabase {
         target_allocation_percentage REAL DEFAULT 5.0,
         projected_completion_date TIMESTAMP,
         status TEXT DEFAULT 'active'
-      );
-
-      CREATE TABLE IF NOT EXISTS receipts (
+      )''',
+      '''CREATE TABLE IF NOT EXISTS receipts (
         id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
         image_filename TEXT NOT NULL,
         image_path TEXT,
@@ -87,9 +84,8 @@ class MyDatabase {
         parsed_data TEXT,
         parsing_confidence REAL DEFAULT 1.0,
         status TEXT DEFAULT 'pending'
-      );
-
-      CREATE TABLE IF NOT EXISTS debts (
+      )''',
+      '''CREATE TABLE IF NOT EXISTS debts (
         id TEXT PRIMARY KEY NOT NULL,
         friend_name TEXT NOT NULL,
         amount REAL NOT NULL,
@@ -97,65 +93,53 @@ class MyDatabase {
         date TIMESTAMP NOT NULL,
         is_settled INTEGER NOT NULL DEFAULT 0,
         type TEXT NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS debt_repayments (
+      )''',
+      '''CREATE TABLE IF NOT EXISTS debt_repayments (
         id TEXT PRIMARY KEY NOT NULL,
         debt_id TEXT NOT NULL,
         amount REAL NOT NULL,
         date TIMESTAMP NOT NULL,
         note TEXT NOT NULL DEFAULT '',
         FOREIGN KEY (debt_id) REFERENCES debts(id) ON DELETE CASCADE
-      );
-
-      CREATE TABLE IF NOT EXISTS app_settings (
+      )''',
+      '''CREATE TABLE IF NOT EXISTS app_settings (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
-      );
-    ''');
+      )''',
+    ];
+
+    for (final statement in statements) {
+      await database.execute(statement);
+    }
   }
 
-  /// Apply additive, data-preserving schema upgrades.
+  /// Add columns introduced after the initial schema without dropping data.
+  static Future<void> _ensureSchema(Database database) async {
+    await _createTables(database);
+
+    final transactionColumns = await database.rawQuery(
+      'PRAGMA table_info(transactions)',
+    );
+    final hasAiInsight = transactionColumns.any(
+      (column) => column['name'] == 'ai_insight',
+    );
+    if (!hasAiInsight) {
+      await database.execute(
+        'ALTER TABLE transactions ADD COLUMN ai_insight TEXT',
+      );
+    }
+  }
+
+  static Future<void> _onCreate(Database database, int version) async {
+    await _ensureSchema(database);
+  }
+
   static Future<void> _onUpgrade(
     Database database,
     int oldVersion,
     int newVersion,
   ) async {
-    if (oldVersion < 2) {
-      final transactionColumns = await database.rawQuery(
-        'PRAGMA table_info(transactions)',
-      );
-      final hasAiInsight = transactionColumns.any(
-        (column) => column['name'] == 'ai_insight',
-      );
-      if (!hasAiInsight) {
-        await database.execute(
-          'ALTER TABLE transactions ADD COLUMN ai_insight TEXT',
-        );
-      }
-
-      await database.execute('''
-        CREATE TABLE IF NOT EXISTS debts (
-          id TEXT PRIMARY KEY NOT NULL,
-          friend_name TEXT NOT NULL,
-          amount REAL NOT NULL,
-          description TEXT NOT NULL DEFAULT '',
-          date TIMESTAMP NOT NULL,
-          is_settled INTEGER NOT NULL DEFAULT 0,
-          type TEXT NOT NULL
-        )
-      ''');
-      await database.execute('''
-        CREATE TABLE IF NOT EXISTS debt_repayments (
-          id TEXT PRIMARY KEY NOT NULL,
-          debt_id TEXT NOT NULL,
-          amount REAL NOT NULL,
-          date TIMESTAMP NOT NULL,
-          note TEXT NOT NULL DEFAULT '',
-          FOREIGN KEY (debt_id) REFERENCES debts(id) ON DELETE CASCADE
-        )
-      ''');
-    }
+    await _ensureSchema(database);
   }
 
   static Future<Database> get db async => init();

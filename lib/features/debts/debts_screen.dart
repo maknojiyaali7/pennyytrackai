@@ -511,7 +511,13 @@ class _DebtRepaymentBottomSheetState extends State<DebtRepaymentBottomSheet> {
 
   Future<void> _saveRepayment() async {
     final amount = double.tryParse(amountController.text) ?? 0;
-    if (_isSaving || !amount.isFinite || amount <= 0) return;
+    if (_isSaving) return;
+    if (!amount.isFinite || amount <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a valid repayment amount greater than zero.')),
+      );
+      return;
+    }
     if (amount > widget.debt.remainingAmount) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

@@ -6,14 +6,21 @@ class TransactionsState extends ValueNotifier<List<TransactionEntity>> {
   final TransactionRepository _repository;
   Object? loadError;
   bool isLoading = true;
+  late Future<void> ready;
 
   TransactionsState([TransactionRepository? repository])
       : _repository = repository ?? TransactionRepository(),
         super([]) {
-    loadTransactions();
+    ready = loadTransactions();
   }
 
-  Future<void> loadTransactions() async {
+  Future<void> loadTransactions() {
+    final future = _loadTransactions();
+    ready = future;
+    return future;
+  }
+
+  Future<void> _loadTransactions() async {
     isLoading = true;
     loadError = null;
     try {
@@ -29,6 +36,7 @@ class TransactionsState extends ValueNotifier<List<TransactionEntity>> {
   }
 
   Future<void> addTransaction(TransactionEntity transaction) async {
+    await ready;
     // Persist first so a failed write cannot create a phantom UI transaction.
     await _repository.insert(transaction);
     final currentList = List<TransactionEntity>.from(value);
@@ -38,6 +46,7 @@ class TransactionsState extends ValueNotifier<List<TransactionEntity>> {
   }
 
   Future<void> updateTransaction(TransactionEntity transaction) async {
+    await ready;
     await _repository.update(transaction.id, transaction);
     final currentList = List<TransactionEntity>.from(value);
     final index = currentList.indexWhere((item) => item.id == transaction.id);
@@ -48,6 +57,7 @@ class TransactionsState extends ValueNotifier<List<TransactionEntity>> {
   }
 
   Future<void> deleteTransaction(String id) async {
+    await ready;
     await _repository.delete(id);
     final currentList = List<TransactionEntity>.from(value)
       ..removeWhere((item) => item.id == id);

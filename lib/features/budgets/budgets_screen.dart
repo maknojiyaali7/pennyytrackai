@@ -5,6 +5,7 @@ import '../../core/state/budgets_state.dart';
 import '../../core/state/savings_state.dart';
 import '../../core/state/transactions_state.dart';
 import '../../data/repo_base.dart';
+import '../savings/domain/entities/savings_deposit_entity.dart';
 import '../savings/domain/entities/savings_goal_entity.dart';
 import '../transactions/domain/entities/transaction_entity.dart';
 import 'domain/entities/budget_entity.dart';
@@ -775,21 +776,40 @@ class DepositMoneyBottomSheet extends StatefulWidget {
 
 class _DepositMoneyBottomSheetState extends State<DepositMoneyBottomSheet> {
   final depositController = TextEditingController(text: '1000');
+  bool _isSaving = false;
 
-  void _confirmDeposit() {
+  @override
+  void dispose() {
+    depositController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _confirmDeposit() async {
     final amt = double.tryParse(depositController.text) ?? 0.0;
-    if (amt <= 0) return;
+    if (_isSaving || !amt.isFinite || amt <= 0) return;
 
-    SavingsProvider.of(context).depositToGoal(widget.goal.id, amt);
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('🎉 Deposited ₹${amt.toStringAsFixed(0)} to "${widget.goal.categoryName}"!'),
-        backgroundColor: Colors.green,
-      ),
-    );
-
-    Navigator.pop(context);
+    setState(() => _isSaving = true);
+    try {
+      await SavingsProvider.of(context).depositToGoal(widget.goal.id, amt);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Deposited ₹${amt.toStringAsFixed(0)} to "${widget.goal.categoryName}"'),
+          backgroundColor: Colors.green,
+        ),
+      );
+      Navigator.pop(context);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not save deposit: $error'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
   }
 
   @override
@@ -816,19 +836,69 @@ class _DepositMoneyBottomSheetState extends State<DepositMoneyBottomSheet> {
               prefixText: '₹ ',
             ),
           ),
+          const SizedBox(height: 12),
+          FutureBuilder<List<SavingsDepositEntity>>(
+            future: SavingsProvider.of(context).loadDepositHistory(widget.goal.id),
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: LinearProgressIndicator(),
+                );
+              }
+              if (snapshot.hasError) {
+                return Text(
+                  'Deposit history could not be loaded.',
+                  style: TextStyle(color: AppColors.error, fontSize: 12),
+                );
+              }
+              final history = snapshot.data ?? const <SavingsDepositEntity>[];
+              if (history.isEmpty) {
+                return const Text(
+                  'No deposits yet.',
+                  style: TextStyle(fontSize: 12, color: AppColors.lightTextSecondary),
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Recent deposits', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ...history.take(3).map((deposit) => Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('${deposit.date.day}/${deposit.date.month}/${deposit.date.year}'),
+                        Text(
+                          '₹${deposit.amount.toStringAsFixed(0)}',
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  )),
+                ],
+              );
+            },
+          ),
           const SizedBox(height: 20),
           SizedBox(
             width: double.infinity,
             height: 48,
             child: ElevatedButton.icon(
-              onPressed: _confirmDeposit,
+              onPressed: _isSaving ? null : _confirmDeposit,
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.green,
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
               ),
               icon: const Icon(Icons.savings_rounded),
-              label: const Text('Add Savings Deposit', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              label: _isSaving
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Add Savings Deposit', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
             ),
           ),
         ],
@@ -849,12 +919,27 @@ class _AddSavingsGoalBottomSheetState extends State<AddSavingsGoalBottomSheet> {
   final titleController = TextEditingController();
   final targetController = TextEditingController();
   final initialSavedController = TextEditingController(text: '0');
+  bool _isSaving = false;
 
-  void _saveGoal() {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+  @override
+  void dispose() {
+    titleController.dispose();
+    targetController.dispose();
+    initialSavedController.dispose();
+    super.dispose();
+  }
 
-    final target = double.tryParse(targetController.text) ?? 50000.0;
+  Future<void> _saveGoal() async {
+    if (_isSaving || !(_formKey.currentState?.validate() ?? false)) return;
+
+    final target = double.tryParse(targetController.text) ?? 0.0;
     final initialSaved = double.tryParse(initialSavedController.text) ?? 0.0;
+    if (!initialSaved.isFinite || initialSaved < 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a valid initial saved amount.')),
+      );
+      return;
+    }
 
     final newGoal = SavingsGoalEntity(
       id: DBUtils.generateId(),
@@ -862,20 +947,33 @@ class _AddSavingsGoalBottomSheetState extends State<AddSavingsGoalBottomSheet> {
       categoryName: titleController.text.trim(),
       currentAmount: initialSaved,
       targetAmount: target,
-      projectedCompletionDate: DateTime.now().add(const Duration(days: 180)),
-      status: SavingsGoalStatus.active,
+      status: initialSaved >= target
+          ? SavingsGoalStatus.completed
+          : SavingsGoalStatus.active,
     );
 
-    SavingsProvider.of(context).addGoal(newGoal);
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('🎯 Created New Goal: "${newGoal.categoryName}" (Target: ₹${target.toStringAsFixed(0)})'),
-        backgroundColor: AppColors.primary,
-      ),
-    );
-
-    Navigator.pop(context);
+    setState(() => _isSaving = true);
+    try {
+      await SavingsProvider.of(context).addGoal(newGoal);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Created goal "${newGoal.categoryName}" (Target: ₹${target.toStringAsFixed(0)})'),
+          backgroundColor: AppColors.primary,
+        ),
+      );
+      Navigator.pop(context);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not save savings goal: $error'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
   }
 
   @override
@@ -937,13 +1035,19 @@ class _AddSavingsGoalBottomSheetState extends State<AddSavingsGoalBottomSheet> {
               width: double.infinity,
               height: 48,
               child: ElevatedButton(
-                onPressed: _saveGoal,
+                onPressed: _isSaving ? null : _saveGoal,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.primary,
                   foregroundColor: Colors.white,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                 ),
-                child: const Text('Save New Goal', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                child: _isSaving
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('Save New Goal', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
               ),
             ),
           ],

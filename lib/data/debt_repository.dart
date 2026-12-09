@@ -72,13 +72,16 @@ class DebtRepository implements DebtStore {
     await database.transaction((txn) async {
       final debts = await txn.query(
         'debts',
-        columns: ['amount'],
+        columns: ['amount', 'is_settled'],
         where: 'id = ?',
         whereArgs: [repayment.debtId],
         limit: 1,
       );
       if (debts.isEmpty) {
         throw StateError('Debt ${repayment.debtId} was not found.');
+      }
+      if ((debts.first['is_settled'] as num?)?.toInt() == 1) {
+        throw StateError('Debt ${repayment.debtId} is already settled.');
       }
       final principal = (debts.first['amount'] as num).toDouble().abs();
       final totals = await txn.rawQuery(

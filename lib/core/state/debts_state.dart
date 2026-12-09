@@ -7,7 +7,7 @@ import '../../features/debts/domain/entities/friend_debt_entity.dart';
 class DebtsState extends ValueNotifier<List<FriendDebtEntity>> {
   final DebtStore _repository;
 
-  late final Future<void> ready;
+  late Future<void> ready;
   Object? loadError;
   bool isLoading = true;
 
@@ -17,7 +17,13 @@ class DebtsState extends ValueNotifier<List<FriendDebtEntity>> {
     ready = loadDebts();
   }
 
-  Future<void> loadDebts() async {
+  Future<void> loadDebts() {
+    final future = _loadDebts();
+    ready = future;
+    return future;
+  }
+
+  Future<void> _loadDebts() async {
     isLoading = true;
     loadError = null;
     notifyListeners();

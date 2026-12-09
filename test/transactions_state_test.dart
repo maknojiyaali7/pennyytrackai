@@ -81,6 +81,30 @@ void main() {
       expect(repository.stored, isEmpty);
     });
 
+    test('updates an existing transaction after repository write succeeds', () async {
+      repository.stored.add(transaction());
+      await state.loadTransactions();
+
+      final updated = transaction(amount: -250).copyWith(notes: 'Updated expense');
+      await state.updateTransaction(updated);
+
+      expect(state.value.single.amount, -250);
+      expect(state.value.single.notes, 'Updated expense');
+      expect(repository.stored.single.amount, -250);
+    });
+
+    test('keeps existing transaction unchanged when update fails', () async {
+      repository.stored.add(transaction());
+      await state.loadTransactions();
+      repository.failWrites = true;
+
+      final updated = transaction(amount: -250);
+      await expectLater(state.updateTransaction(updated), throwsStateError);
+
+      expect(state.value.single.amount, -100);
+      expect(repository.stored.single.amount, -100);
+    });
+
     test('does not remove transaction when delete fails', () async {
       repository.stored.add(transaction());
       await state.loadTransactions();

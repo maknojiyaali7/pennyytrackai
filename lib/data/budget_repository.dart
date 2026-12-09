@@ -1,4 +1,3 @@
-import '../features/budgets/domain/entities/budget_entity.dart';
 import '../features/transactions/domain/entities/transaction_entity.dart';
 import 'dao.dart';
 

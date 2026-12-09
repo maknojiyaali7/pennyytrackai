@@ -10,14 +10,16 @@ class BudgetsState extends ValueNotifier<Map<String, double>> {
   Object? loadError;
   bool isLoading = true;
 
+  static DateTime _normalizeMonth(DateTime? month) {
+    final date = month ?? DateTime.now();
+    return DateTime(date.year, date.month);
+  }
+
   BudgetsState({
     BudgetStore? repository,
     DateTime? month,
   })  : _repository = repository ?? const BudgetRepository(),
-        _month = DateTime(
-          (month ?? DateTime.now()).year,
-          (month ?? DateTime.now()).month,
-        ),
+        _month = _normalizeMonth(month),
         super(const {}) {
     ready = loadBudgets();
   }

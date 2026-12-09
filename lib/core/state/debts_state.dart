@@ -55,6 +55,9 @@ class DebtsState extends ValueNotifier<List<FriendDebtEntity>> {
     final index = value.indexWhere((debt) => debt.id == debtId);
     if (index == -1) throw StateError('Debt $debtId was not found.');
     final current = value[index];
+    if (current.isSettled || current.remainingAmount <= 0) {
+      throw StateError('Debt $debtId is already settled.');
+    }
     if (amount > current.remainingAmount) {
       throw ArgumentError.value(
         amount,
@@ -100,6 +103,7 @@ class DebtsState extends ValueNotifier<List<FriendDebtEntity>> {
   Future<void> deleteDebt(String id) async {
     await ready;
     await _repository.deleteDebt(id);
+    loadError = null;
     value = List.unmodifiable(value.where((debt) => debt.id != id));
   }
 

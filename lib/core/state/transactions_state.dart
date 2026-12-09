@@ -4,6 +4,8 @@ import '../../features/transactions/domain/entities/transaction_entity.dart';
 
 class TransactionsState extends ValueNotifier<List<TransactionEntity>> {
   final TransactionRepository _repository;
+  Object? loadError;
+  bool isLoading = true;
 
   TransactionsState([TransactionRepository? repository])
       : _repository = repository ?? TransactionRepository(),
@@ -12,65 +14,58 @@ class TransactionsState extends ValueNotifier<List<TransactionEntity>> {
   }
 
   Future<void> loadTransactions() async {
+    isLoading = true;
+    loadError = null;
     try {
       final transactions = await _repository.getAll();
       value = List.unmodifiable(transactions);
-    } catch (e) {
-      debugPrint('Error loading transactions: $e');
+    } catch (error) {
+      loadError = error;
+      debugPrint('Error loading transactions: $error');
+    } finally {
+      isLoading = false;
+      notifyListeners();
     }
   }
 
   Future<void> addTransaction(TransactionEntity transaction) async {
-    // 1. Update in-memory list immediately for instant UI response
+    // Persist first so a failed write cannot create a phantom UI transaction.
+    await _repository.insert(transaction);
     final currentList = List<TransactionEntity>.from(value);
+    currentList.removeWhere((item) => item.id == transaction.id);
     currentList.insert(0, transaction);
     value = List.unmodifiable(currentList);
-
-    // 2. Persist to SQLite in background
-    try {
-      await _repository.insert(transaction);
-    } catch (e) {
-      debugPrint('Error persisting transaction to DB: $e');
-    }
   }
 
   Future<void> updateTransaction(TransactionEntity transaction) async {
-    // 1. Update in-memory list immediately
+    await _repository.update(transaction.id, transaction);
     final currentList = List<TransactionEntity>.from(value);
-    final index = currentList.indexWhere((t) => t.id == transaction.id);
+    final index = currentList.indexWhere((item) => item.id == transaction.id);
     if (index != -1) {
       currentList[index] = transaction;
       value = List.unmodifiable(currentList);
     }
-
-    // 2. Persist update in background
-    try {
-      await _repository.update(transaction.id, transaction);
-    } catch (e) {
-      debugPrint('Error updating transaction in DB: $e');
-    }
   }
 
   Future<void> deleteTransaction(String id) async {
-    // 1. Update in-memory list immediately
-    final currentList = List<TransactionEntity>.from(value);
-    currentList.removeWhere((t) => t.id == id);
+    await _repository.delete(id);
+    final currentList = List<TransactionEntity>.from(value)
+      ..removeWhere((item) => item.id == id);
     value = List.unmodifiable(currentList);
-
-    // 2. Delete from DB in background
-    try {
-      await _repository.delete(id);
-    } catch (e) {
-      debugPrint('Error deleting transaction from DB: $e');
-    }
   }
 
-  double get totalBalance => value.fold<double>(0.0, (sum, t) => sum + t.amount);
-  double get totalIncome => value.where((t) => t.isIncome).fold<double>(0.0, (sum, t) => sum + t.amount);
-  double get totalExpense => value.where((t) => t.isExpense).fold<double>(0.0, (sum, t) => sum + t.amount.abs());
+  double get totalBalance =>
+      value.fold<double>(0.0, (sum, transaction) => sum + transaction.amount);
+
+  double get totalIncome => value
+      .where((transaction) => transaction.isIncome)
+      .fold<double>(0.0, (sum, transaction) => sum + transaction.amount);
+
+  double get totalExpense => value
+      .where((transaction) => transaction.isExpense)
+      .fold<double>(0.0, (sum, transaction) => sum + transaction.amount.abs());
 }
 
-/// Global InheritedNotifier Provider for direct UI reactivity
 class TransactionsProvider extends InheritedNotifier<TransactionsState> {
   const TransactionsProvider({
     super.key,

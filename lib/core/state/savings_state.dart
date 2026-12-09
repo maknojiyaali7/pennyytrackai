@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../data/savings_repository.dart';
 import '../../features/savings/domain/entities/savings_deposit_entity.dart';
 import '../../features/savings/domain/entities/savings_goal_entity.dart';
+import '../../features/savings/domain/services/savings_calculator.dart';
 
 class SavingsState extends ValueNotifier<List<SavingsGoalEntity>> {
   final SavingsStore _repository;
@@ -60,6 +61,20 @@ class SavingsState extends ValueNotifier<List<SavingsGoalEntity>> {
 
     final currentGoal = value[index];
     final newCurrent = currentGoal.currentAmount + depositAmount;
+    final deposit = SavingsDepositEntity(
+      id: '${DateTime.now().microsecondsSinceEpoch}-$id',
+      goalId: id,
+      amount: depositAmount,
+      date: date ?? DateTime.now(),
+      note: note,
+    );
+    final previousDeposits = await _repository.loadDeposits(id);
+    final projectedDate = SavingsCalculator.projectedCompletionDate(
+      currentAmount: newCurrent,
+      targetAmount: currentGoal.targetAmount,
+      deposits: [...previousDeposits, deposit],
+      asOf: deposit.date,
+    );
     final updated = SavingsGoalEntity(
       id: currentGoal.id,
       categoryId: currentGoal.categoryId,
@@ -67,17 +82,8 @@ class SavingsState extends ValueNotifier<List<SavingsGoalEntity>> {
       currentAmount: newCurrent,
       targetAmount: currentGoal.targetAmount,
       targetAllocationPercentage: currentGoal.targetAllocationPercentage,
-      projectedCompletionDate: currentGoal.projectedCompletionDate,
-      status: newCurrent >= currentGoal.targetAmount
-          ? SavingsGoalStatus.completed
-          : SavingsGoalStatus.active,
-    );
-    final deposit = SavingsDepositEntity(
-      id: '${DateTime.now().microsecondsSinceEpoch}-$id',
-      goalId: id,
-      amount: depositAmount,
-      date: date ?? DateTime.now(),
-      note: note,
+      projectedCompletionDate: projectedDate,
+      status: currentGoal.determineStatus(newCurrent),
     );
 
     await _repository.recordDeposit(

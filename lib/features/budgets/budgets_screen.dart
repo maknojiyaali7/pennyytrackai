@@ -430,9 +430,11 @@ class BudgetsScreen extends StatelessWidget {
         ? (goal.currentAmount / goal.targetAmount).clamp(0.0, 1.0)
         : 0.0;
     final emoji = Categories.categoryIcons[goal.categoryName] ?? '🎯';
-    final targetDate = goal.projectedCompletionDate != null
-        ? 'Target: ${goal.projectedCompletionDate!.month}/${goal.projectedCompletionDate!.year}'
-        : 'Add deposits to estimate completion';
+    final targetDate = goal.status == SavingsGoalStatus.completed
+        ? 'Goal completed'
+        : goal.projectedCompletionDate != null
+            ? 'Target: ${goal.projectedCompletionDate!.month}/${goal.projectedCompletionDate!.year}'
+            : 'Add deposits to estimate completion';
 
     return InkWell(
       onTap: () => _showDepositBottomSheet(context, goal),
@@ -949,9 +951,7 @@ class _AddSavingsGoalBottomSheetState extends State<AddSavingsGoalBottomSheet> {
       categoryName: titleController.text.trim(),
       currentAmount: initialSaved,
       targetAmount: target,
-      status: initialSaved >= target
-          ? SavingsGoalStatus.completed
-          : SavingsGoalStatus.active,
+      status: SavingsGoalStatus.active,
     );
 
     setState(() => _isSaving = true);

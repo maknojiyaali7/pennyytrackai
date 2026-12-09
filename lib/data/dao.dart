@@ -22,12 +22,13 @@ class MyDatabase {
     final pending = _initializing;
     if (pending != null) return pending;
 
-    final initialization = _openAndPrepare();
-    _initializing = initialization;
-    try {
-      final database = await initialization;
+    final initialization = _openAndPrepare().then((database) {
       _database = database;
       return database;
+    });
+    _initializing = initialization;
+    try {
+      return await initialization;
     } finally {
       if (identical(_initializing, initialization)) {
         _initializing = null;

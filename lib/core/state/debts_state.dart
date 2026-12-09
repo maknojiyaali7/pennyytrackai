@@ -1,38 +1,113 @@
 import 'package:flutter/material.dart';
+
+import '../../data/debt_repository.dart';
+import '../../features/debts/domain/entities/debt_repayment_entity.dart';
 import '../../features/debts/domain/entities/friend_debt_entity.dart';
 
 class DebtsState extends ValueNotifier<List<FriendDebtEntity>> {
-  DebtsState() : super([]);
+  final DebtStore _repository;
 
-  void addDebt(FriendDebtEntity debt) {
-    final list = List<FriendDebtEntity>.from(value);
-    list.insert(0, debt);
-    value = List.unmodifiable(list);
+  late final Future<void> ready;
+  Object? loadError;
+  bool isLoading = true;
+
+  DebtsState({DebtStore? repository})
+      : _repository = repository ?? const DebtRepository(),
+        super(const []) {
+    ready = loadDebts();
   }
 
-  void toggleSettleDebt(String id) {
-    final list = List<FriendDebtEntity>.from(value);
-    final index = list.indexWhere((d) => d.id == id);
-    if (index != -1) {
-      final updated = list[index].copyWith(isSettled: !list[index].isSettled);
-      list[index] = updated;
-      value = List.unmodifiable(list);
+  Future<void> loadDebts() async {
+    isLoading = true;
+    loadError = null;
+    notifyListeners();
+    try {
+      value = List.unmodifiable(await _repository.loadDebts());
+    } catch (error) {
+      loadError = error;
+      debugPrint('Error loading debts: $error');
+    } finally {
+      isLoading = false;
+      notifyListeners();
     }
   }
 
-  void deleteDebt(String id) {
-    final list = List<FriendDebtEntity>.from(value);
-    list.removeWhere((d) => d.id == id);
-    value = List.unmodifiable(list);
+  Future<void> addDebt(FriendDebtEntity debt) async {
+    await ready;
+    if (!debt.amount.isFinite || debt.amount <= 0) {
+      throw ArgumentError.value(debt.amount, 'debt.amount');
+    }
+    await _repository.saveDebt(debt.copyWith(amount: debt.principalAmount));
+    loadError = null;
+    value = List.unmodifiable([debt, ...value.where((item) => item.id != debt.id)]);
+  }
+
+  Future<void> recordRepayment(
+    String debtId,
+    double amount, {
+    DateTime? date,
+    String note = '',
+  }) async {
+    await ready;
+    if (!amount.isFinite || amount <= 0) {
+      throw ArgumentError.value(amount, 'amount');
+    }
+    final index = value.indexWhere((debt) => debt.id == debtId);
+    if (index == -1) throw StateError('Debt $debtId was not found.');
+    final current = value[index];
+    if (amount > current.remainingAmount) {
+      throw ArgumentError.value(
+        amount,
+        'amount',
+        'Outstanding balance is ₹${current.remainingAmount.toStringAsFixed(2)}.',
+      );
+    }
+
+    final repayment = DebtRepaymentEntity(
+      id: '${DateTime.now().microsecondsSinceEpoch}-$debtId',
+      debtId: debtId,
+      amount: amount,
+      date: date ?? DateTime.now(),
+      note: note,
+    );
+    await _repository.recordRepayment(repayment);
+
+    final repaid = current.repaidAmount + amount;
+    final updated = current.copyWith(
+      repaidAmount: repaid,
+      isSettled: current.principalAmount - repaid <= 0.000001,
+    );
+    final debts = List<FriendDebtEntity>.from(value);
+    debts[index] = updated;
+    loadError = null;
+    value = List.unmodifiable(debts);
+  }
+
+  Future<List<DebtRepaymentEntity>> loadRepaymentHistory(String debtId) async {
+    await ready;
+    return _repository.loadRepayments(debtId);
+  }
+
+  Future<void> toggleSettleDebt(String id) async {
+    await ready;
+    final debt = value.where((item) => item.id == id).firstOrNull;
+    if (debt == null || debt.isSettled) return;
+    await recordRepayment(id, debt.remainingAmount, note: 'Settled in full');
+  }
+
+  Future<void> deleteDebt(String id) async {
+    await ready;
+    await _repository.deleteDebt(id);
+    value = List.unmodifiable(value.where((debt) => debt.id != id));
   }
 
   double get totalLent => value
-      .where((d) => !d.isSettled && d.isLent)
-      .fold<double>(0.0, (sum, d) => sum + d.absoluteAmount);
+      .where((debt) => !debt.isSettled && debt.isLent)
+      .fold<double>(0, (sum, debt) => sum + debt.remainingAmount);
 
   double get totalBorrowed => value
-      .where((d) => !d.isSettled && d.isBorrowed)
-      .fold<double>(0.0, (sum, d) => sum + d.absoluteAmount);
+      .where((debt) => !debt.isSettled && debt.isBorrowed)
+      .fold<double>(0, (sum, debt) => sum + debt.remainingAmount);
 
   double get netBalance => totalLent - totalBorrowed;
 }
@@ -45,7 +120,8 @@ class DebtsProvider extends InheritedNotifier<DebtsState> {
   });
 
   static DebtsState of(BuildContext context) {
-    final provider = context.dependOnInheritedWidgetOfExactType<DebtsProvider>();
+    final provider =
+        context.dependOnInheritedWidgetOfExactType<DebtsProvider>();
     assert(provider != null, 'No DebtsProvider found in context');
     return provider!.notifier!;
   }

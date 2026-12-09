@@ -38,6 +38,19 @@ class _DebtsScreenState extends State<DebtsScreen> with SingleTickerProviderStat
     );
   }
 
+  void _showRepaymentBottomSheet(
+    BuildContext context,
+    FriendDebtEntity debt,
+  ) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => DebtRepaymentBottomSheet(debt: debt),
+    );
+  }
   @override
   Widget build(BuildContext context) {
     final state = DebtsProvider.of(context);
@@ -55,6 +68,25 @@ class _DebtsScreenState extends State<DebtsScreen> with SingleTickerProviderStat
       body: SafeArea(
         child: Column(
           children: [
+            if (state.isLoading) const LinearProgressIndicator(),
+            if (state.loadError != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Could not load debt records.',
+                        style: TextStyle(color: AppColors.error),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: state.isLoading ? null : state.loadDebts,
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
             // Top Section Header & Record Action Button
             Padding(
               padding: const EdgeInsets.all(16.0),
@@ -237,35 +269,34 @@ class _DebtsScreenState extends State<DebtsScreen> with SingleTickerProviderStat
                     const SizedBox(height: 4),
                     Text(
                       isLentTab
-                          ? '${item.friendName} will give you ₹${item.absoluteAmount.toStringAsFixed(0)}'
-                          : 'You need to pay ₹${item.absoluteAmount.toStringAsFixed(0)} to ${item.friendName}',
+                          ? '${item.friendName} owes you ₹${item.remainingAmount.toStringAsFixed(0)}'
+                          : 'You owe ${item.friendName} ₹${item.remainingAmount.toStringAsFixed(0)}',
                       style: TextStyle(
                         color: isLentTab ? Colors.green : AppColors.error,
                         fontWeight: FontWeight.bold,
                         fontSize: 12,
                       ),
                     ),
+                    Text(
+                      'Outstanding of ₹${item.principalAmount.toStringAsFixed(0)}',
+                      style: TextStyle(
+                        color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                        fontSize: 11,
+                      ),
+                    ),
                   ],
                 ),
               ),
               ElevatedButton.icon(
-                onPressed: () {
-                  state.toggleSettleDebt(item.id);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('🎉 Marked as Paid with ${item.friendName}!'),
-                      duration: const Duration(seconds: 2),
-                    ),
-                  );
-                },
+                onPressed: () => _showRepaymentBottomSheet(context, item),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: isLentTab ? Colors.green : AppColors.primary,
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
-                icon: const Icon(Icons.check_rounded, size: 16),
-                label: const Text('Mark Paid', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                icon: const Icon(Icons.payments_outlined, size: 16),
+                label: const Text('Repay', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
               ),
             ],
           ),
@@ -298,35 +329,50 @@ class _SimpleAddDebtBottomSheetState extends State<SimpleAddDebtBottomSheet> {
     super.dispose();
   }
 
-  void _save() {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+  bool _isSaving = false;
+
+  Future<void> _save() async {
+    if (_isSaving || !(_formKey.currentState?.validate() ?? false)) return;
 
     final parsedAmount = double.tryParse(amountController.text) ?? 0.0;
-
     final debt = FriendDebtEntity(
       id: DBUtils.generateId(),
       friendName: nameController.text.trim(),
-      amount: isIReceivedGave ? parsedAmount : -parsedAmount,
-      description: reasonController.text.trim().isNotEmpty ? reasonController.text.trim() : 'General',
+      amount: parsedAmount,
+      description: reasonController.text.trim().isNotEmpty
+          ? reasonController.text.trim()
+          : 'General',
       date: DateTime.now(),
       type: isIReceivedGave ? DebtType.lent : DebtType.borrowed,
       isSettled: false,
     );
 
-    DebtsProvider.of(context).addDebt(debt);
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          isIReceivedGave
-              ? 'Saved: ${debt.friendName} will give you ₹${parsedAmount.toStringAsFixed(0)}'
-              : 'Saved: You need to pay ₹${parsedAmount.toStringAsFixed(0)} to ${debt.friendName}',
+    setState(() => _isSaving = true);
+    try {
+      await DebtsProvider.of(context).addDebt(debt);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isIReceivedGave
+                ? 'Saved: ${debt.friendName} owes you ₹${parsedAmount.toStringAsFixed(0)}'
+                : 'Saved: You owe ${debt.friendName} ₹${parsedAmount.toStringAsFixed(0)}',
+          ),
+          backgroundColor: isIReceivedGave ? Colors.green : AppColors.error,
         ),
-        backgroundColor: isIReceivedGave ? Colors.green : AppColors.error,
-      ),
-    );
-
-    Navigator.pop(context);
+      );
+      Navigator.pop(context);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not save debt: $error'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
   }
 
   @override

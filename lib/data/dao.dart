@@ -69,7 +69,7 @@ class MyDatabase {
       );
 
       CREATE TABLE IF NOT EXISTS savings_goals (
-        id TEXT PRIMARY KEY NOT NULL,
+        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
         category_id TEXT NOT NULL,
         category_name TEXT NOT NULL,
         current_amount REAL DEFAULT 0.0 NOT NULL,
@@ -80,7 +80,7 @@ class MyDatabase {
       );
 
       CREATE TABLE IF NOT EXISTS receipts (
-        id TEXT PRIMARY KEY NOT NULL,
+        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
         image_filename TEXT NOT NULL,
         image_path TEXT,
         image_mime_type TEXT,

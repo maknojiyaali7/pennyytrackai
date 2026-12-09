@@ -8,6 +8,7 @@ import '../../data/repo_base.dart';
 import '../savings/domain/entities/savings_goal_entity.dart';
 import '../transactions/domain/entities/transaction_entity.dart';
 import 'domain/entities/budget_entity.dart';
+import 'domain/services/budget_calculator.dart';
 
 class BudgetsScreen extends StatelessWidget {
   const BudgetsScreen({super.key});
@@ -64,21 +65,11 @@ class BudgetsScreen extends StatelessWidget {
     final categoryBudgetTargets = budgetsState.value;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    // Monthly budget calculations only include expenses in the current calendar month.
-    final now = DateTime.now();
-    final monthStart = DateTime(now.year, now.month);
-    final nextMonthStart = DateTime(now.year, now.month + 1);
-    final categorySpentMap = <String, double>{};
-    for (final transaction in transactions) {
-      final transactionDate = transaction.createdAt.toLocal();
-      final isInCurrentMonth = !transactionDate.isBefore(monthStart) &&
-          transactionDate.isBefore(nextMonthStart);
-      if (transaction.isExpense && isInCurrentMonth) {
-        categorySpentMap[transaction.categoryName] =
-            (categorySpentMap[transaction.categoryName] ?? 0) +
-                transaction.amount.abs();
-      }
-    }
+    // Only expenses from the current calendar month count toward this month's limits.
+    final categorySpentMap = BudgetCalculator.spendingByCategoryForMonth(
+      transactions,
+      DateTime.now(),
+    );
 
     // Keep categories with expenses visible even when no spending limit is configured.
     final allBudgetCategoryNames = <String>{

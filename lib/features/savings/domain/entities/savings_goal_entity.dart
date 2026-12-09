@@ -43,12 +43,12 @@ class SavingsGoalEntity {
     final targetAlloc = cat.SavingsGuidelines.defaultIncomeAllocations[categoryName] ?? 5.0;
     final targetAmt = 50000.0;
 
-    final allocPct = targetAmt > 0 ? ((currentAmount / targetAmt) * 100).clamp(0.0, 100.0) : 0.0;
-
-    final projectionMonths = targetAmt > 0
-        ? ((targetAmt * (allocPct / 100)).clamp(0, targetAmt) / 
-            ((allocPct / 100) * defaultIncomeMonthlyEstimate)).roundToDouble()
-        : 0.0;
+    final monthlyContribution =
+        defaultIncomeMonthlyEstimate * (targetAlloc / 100);
+    final remainingAmount = (targetAmt - currentAmount).clamp(0.0, targetAmt);
+    final projectionMonths = monthlyContribution > 0 && remainingAmount > 0
+        ? (remainingAmount / monthlyContribution).ceil()
+        : 0;
 
     return SavingsGoalEntity(
       id: '$categoryId${now.millisecondsSinceEpoch}',
@@ -57,9 +57,11 @@ class SavingsGoalEntity {
       currentAmount: currentAmount,
       targetAmount: targetAmt,
       targetAllocationPercentage: targetAlloc,
-      projectedCompletionDate: projectionMonths > 0
-          ? DateTime(now.year, now.month + projectionMonths.toInt())
-          : null,
+      projectedCompletionDate: remainingAmount == 0
+          ? now
+          : projectionMonths > 0
+              ? DateTime(now.year, now.month + projectionMonths, 1)
+              : null,
     );
   }
 

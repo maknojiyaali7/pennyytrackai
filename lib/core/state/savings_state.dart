@@ -69,12 +69,14 @@ class SavingsState extends ValueNotifier<List<SavingsGoalEntity>> {
       note: note,
     );
     final previousDeposits = await _repository.loadDeposits(id);
-    final projectedDate = SavingsCalculator.projectedCompletionDate(
-      currentAmount: newCurrent,
-      targetAmount: currentGoal.targetAmount,
-      deposits: [...previousDeposits, deposit],
-      asOf: deposit.date,
-    );
+    final projectedDate = newCurrent >= currentGoal.targetAmount
+        ? deposit.date
+        : SavingsCalculator.projectedCompletionDate(
+            currentAmount: newCurrent,
+            targetAmount: currentGoal.targetAmount,
+            deposits: [...previousDeposits, deposit],
+            asOf: deposit.date,
+          );
     final updated = SavingsGoalEntity(
       id: currentGoal.id,
       categoryId: currentGoal.categoryId,

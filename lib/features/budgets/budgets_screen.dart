@@ -158,6 +158,26 @@ class BudgetsScreen extends StatelessWidget {
 
             const SizedBox(height: 24),
 
+            if (savingsState.isLoading) const LinearProgressIndicator(),
+            if (savingsState.loadError != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Could not load savings goals.',
+                        style: TextStyle(color: AppColors.error),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: savingsState.isLoading ? null : savingsState.loadGoals,
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+
             // Savings Goals Header & Add Goal Button
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,

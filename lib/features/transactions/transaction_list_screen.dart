@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/constants/category_constants.dart';
 import '../../core/state/transactions_state.dart';
+import '../add_transaction/add_transaction_screen.dart';
 import 'domain/entities/transaction_entity.dart';
 
 class TransactionListScreen extends StatefulWidget {
@@ -24,7 +25,6 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final canPop = Navigator.canPop(context);
 
-    // Filter transactions by query & category
     final filtered = allTransactions.where((tx) {
       final matchesQuery = _searchQuery.isEmpty ||
           tx.name.toLowerCase().contains(_searchQuery.toLowerCase()) ||
@@ -43,7 +43,8 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
       return matchesQuery && matchesCategory;
     }).toList();
 
-    final totalFilteredAmount = filtered.fold<double>(0.0, (sum, tx) => sum + tx.amount);
+    final totalFilteredAmount =
+        filtered.fold<double>(0.0, (sum, tx) => sum + tx.amount);
 
     return Scaffold(
       appBar: canPop
@@ -58,7 +59,6 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            // Search & Filter Header
             Padding(
               padding: const EdgeInsets.all(16.0),
               child: Column(
@@ -71,7 +71,8 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
                       suffixIcon: _searchQuery.isNotEmpty
                           ? IconButton(
                               icon: const Icon(Icons.clear_rounded),
-                              onPressed: () => setState(() => _searchQuery = ''),
+                              onPressed: () =>
+                                  setState(() => _searchQuery = ''),
                             )
                           : null,
                     ),
@@ -84,54 +85,65 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
                         _buildFilterChip('All', isDark),
                         _buildFilterChip('Income', isDark),
                         _buildFilterChip('Expenses', isDark),
-                        ...Categories.expenseCategories.take(6).map((cat) => _buildFilterChip(cat, isDark)),
+                        ...Categories.expenseCategories
+                            .take(6)
+                            .map((cat) => _buildFilterChip(cat, isDark)),
                       ],
                     ),
                   ),
                 ],
               ),
             ),
-
-            // Filter Summary Banner
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              color: isDark ? AppColors.darkSurface : AppColors.lightDividerColor,
+              color: isDark
+                  ? AppColors.darkSurface
+                  : AppColors.lightDividerColor,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
                     '${filtered.length} Transactions',
                     style: TextStyle(
-                      color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                      color: isDark
+                          ? AppColors.darkTextSecondary
+                          : AppColors.lightTextSecondary,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
                   Text(
                     'Net: ₹${totalFilteredAmount.toStringAsFixed(2)}',
                     style: TextStyle(
-                      color: totalFilteredAmount >= 0 ? Colors.green : AppColors.error,
+                      color: totalFilteredAmount >= 0
+                          ? Colors.green
+                          : AppColors.error,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
                 ],
               ),
             ),
-
-            // Transaction List
             Expanded(
               child: filtered.isEmpty
                   ? const Center(
                       child: Text(
                         'No matching transactions found.',
-                        style: TextStyle(color: AppColors.lightTextSecondary),
+                        style:
+                            TextStyle(color: AppColors.lightTextSecondary),
                       ),
                     )
                   : ListView.builder(
-                      padding: const EdgeInsets.only(left: 16, right: 16, top: 16, bottom: 110),
+                      padding: const EdgeInsets.only(
+                        left: 16,
+                        right: 16,
+                        top: 16,
+                        bottom: 110,
+                      ),
                       itemCount: filtered.length,
                       itemBuilder: (context, index) {
                         final tx = filtered[index];
-                        return _buildTransactionCard(context, tx, state, isDark);
+                        return _buildTransactionCard(
+                            context, tx, state, isDark);
                       },
                     ),
             ),
@@ -153,12 +165,16 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
         side: BorderSide(
           color: isSelected
               ? AppColors.primary
-              : (isDark ? AppColors.darkDividerColor : AppColors.lightDividerColor),
+              : (isDark
+                  ? AppColors.darkDividerColor
+                  : AppColors.lightDividerColor),
         ),
         labelStyle: TextStyle(
           color: isSelected
               ? Colors.white
-              : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
+              : (isDark
+                  ? AppColors.darkTextSecondary
+                  : AppColors.lightTextSecondary),
           fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
         ),
         onSelected: (selected) {
@@ -170,20 +186,32 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
     );
   }
 
-  Widget _buildTransactionCard(BuildContext context, TransactionEntity tx, TransactionsState state, bool isDark) {
+  Widget _buildTransactionCard(
+    BuildContext context,
+    TransactionEntity tx,
+    TransactionsState state,
+    bool isDark,
+  ) {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.darkCardBackground : AppColors.lightCardBackground,
+        color:
+            isDark ? AppColors.darkCardBackground : AppColors.lightCardBackground,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: isDark ? AppColors.darkDividerColor : AppColors.lightDividerColor,
+          color:
+              isDark ? AppColors.darkDividerColor : AppColors.lightDividerColor,
         ),
       ),
       child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
         leading: CircleAvatar(
-          backgroundColor: tx.isIncome ? Colors.green.withValues(alpha: 0.15) : (isDark ? AppColors.darkSurface : const Color(0xFFF1F5F9)),
+          backgroundColor: tx.isIncome
+              ? Colors.green.withValues(alpha: 0.15)
+              : (isDark
+                  ? AppColors.darkSurface
+                  : const Color(0xFFF1F5F9)),
           child: Text(tx.categoryIcon, style: const TextStyle(fontSize: 20)),
         ),
         title: Text(
@@ -191,13 +219,16 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
           style: TextStyle(
             fontWeight: FontWeight.bold,
             fontSize: 15,
-            color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+            color:
+                isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
           ),
         ),
         subtitle: Text(
           '${tx.categoryName} • ${tx.paymentMethod}',
           style: TextStyle(
-            color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+            color: isDark
+                ? AppColors.darkTextSecondary
+                : AppColors.lightTextSecondary,
             fontSize: 12,
           ),
         ),
@@ -220,7 +251,9 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
                   '${tx.createdAt.day}/${tx.createdAt.month}/${tx.createdAt.year}',
                   style: TextStyle(
                     fontSize: 11,
-                    color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                    color: isDark
+                        ? AppColors.darkTextSecondary
+                        : AppColors.lightTextSecondary,
                   ),
                 ),
               ],
@@ -229,10 +262,20 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
               icon: Icon(
                 Icons.more_vert,
                 size: 18,
-                color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                color: isDark
+                    ? AppColors.darkTextSecondary
+                    : AppColors.lightTextSecondary,
               ),
               onSelected: (action) {
-                if (action == 'delete') {
+                if (action == 'edit') {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => AddTransactionScreen(
+                        initialTransaction: tx,
+                      ),
+                    ),
+                  );
+                } else if (action == 'delete') {
                   state.deleteTransaction(tx.id);
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(content: Text('Deleted "${tx.name}"')),
@@ -241,12 +284,24 @@ class _TransactionListScreenState extends State<TransactionListScreen> {
               },
               itemBuilder: (context) => [
                 const PopupMenuItem(
+                  value: 'edit',
+                  child: Row(
+                    children: [
+                      Icon(Icons.edit_outlined, size: 18),
+                      SizedBox(width: 8),
+                      Text('Edit'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
                   value: 'delete',
                   child: Row(
                     children: [
-                      Icon(Icons.delete_outline, color: AppColors.error, size: 18),
+                      Icon(Icons.delete_outline,
+                          color: AppColors.error, size: 18),
                       SizedBox(width: 8),
-                      Text('Delete', style: TextStyle(color: AppColors.error)),
+                      Text('Delete',
+                          style: TextStyle(color: AppColors.error)),
                     ],
                   ),
                 ),

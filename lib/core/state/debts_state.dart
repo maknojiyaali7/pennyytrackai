@@ -90,8 +90,10 @@ class DebtsState extends ValueNotifier<List<FriendDebtEntity>> {
 
   Future<void> toggleSettleDebt(String id) async {
     await ready;
-    final debt = value.where((item) => item.id == id).firstOrNull;
-    if (debt == null || debt.isSettled) return;
+    final index = value.indexWhere((item) => item.id == id);
+    if (index == -1 || value[index].isSettled) return;
+    final debt = value[index];
+    if (debt.remainingAmount <= 0) return;
     await recordRepayment(id, debt.remainingAmount, note: 'Settled in full');
   }
 

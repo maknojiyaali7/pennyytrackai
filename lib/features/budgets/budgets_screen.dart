@@ -1033,6 +1033,14 @@ class _AddSavingsGoalBottomSheetState extends State<AddSavingsGoalBottomSheet> {
                 hintText: '0',
                 prefixIcon: Icon(Icons.savings_rounded),
               ),
+              validator: (val) {
+                if (val == null || val.trim().isEmpty) return null;
+                final amount = double.tryParse(val);
+                if (amount == null || !amount.isFinite || amount < 0) {
+                  return 'Enter a valid amount of 0 or more';
+                }
+                return null;
+              },
             ),
             const SizedBox(height: 24),
             SizedBox(

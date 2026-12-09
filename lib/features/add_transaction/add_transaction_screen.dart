@@ -26,6 +26,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   late TextEditingController nameController;
 
   bool isExpense = true;
+  bool _isSaving = false;
   late String selectedCategory;
   String selectedPaymentMethod = 'UPI';
   DateTime selectedDate = DateTime.now();
@@ -37,18 +38,26 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   void initState() {
     super.initState();
     isExpense = widget.initialTransaction?.isExpense ?? true;
-    selectedDate = widget.initialTransaction?.createdAt.toLocal() ?? DateTime.now();
+    selectedDate =
+        widget.initialTransaction?.createdAt.toLocal() ?? DateTime.now();
 
     amountController = TextEditingController(
-      text: widget.initialTransaction != null ? widget.initialTransaction!.amount.abs().toStringAsFixed(0) : '',
+      text: widget.initialTransaction != null
+          ? widget.initialTransaction!.amount.abs().toStringAsFixed(0)
+          : '',
     );
     nameController = TextEditingController(
-      text: widget.initialTransaction?.notes ?? widget.initialTransaction?.name ?? '',
+      text: widget.initialTransaction?.notes ??
+          widget.initialTransaction?.name ??
+          '',
     );
 
-    final availableCategories = isExpense ? Categories.expenseCategories : Categories.incomeCategories;
-    selectedCategory = widget.initialTransaction?.categoryName ?? availableCategories.first;
-    selectedPaymentMethod = widget.initialTransaction?.paymentMethod ?? 'UPI';
+    final availableCategories =
+        isExpense ? Categories.expenseCategories : Categories.incomeCategories;
+    selectedCategory =
+        widget.initialTransaction?.categoryName ?? availableCategories.first;
+    selectedPaymentMethod =
+        widget.initialTransaction?.paymentMethod ?? 'UPI';
   }
 
   @override
@@ -61,7 +70,8 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   void _updateType(bool expense) {
     setState(() {
       isExpense = expense;
-      final availableCategories = isExpense ? Categories.expenseCategories : Categories.incomeCategories;
+      final availableCategories =
+          isExpense ? Categories.expenseCategories : Categories.incomeCategories;
       if (!availableCategories.contains(selectedCategory)) {
         selectedCategory = availableCategories.first;
       }
@@ -83,13 +93,14 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     });
   }
 
-  void _saveTransaction() {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+  Future<void> _saveTransaction() async {
+    if (_isSaving || !(_formKey.currentState?.validate() ?? false)) return;
 
     final parsedAmount = double.tryParse(amountController.text) ?? 0.0;
     final finalAmount = isExpense ? -parsedAmount : parsedAmount;
-
-    final description = nameController.text.trim().isNotEmpty ? nameController.text.trim() : selectedCategory;
+    final description = nameController.text.trim().isNotEmpty
+        ? nameController.text.trim()
+        : selectedCategory;
 
     final tx = TransactionEntity(
       id: widget.initialTransaction?.id ?? DBUtils.generateId(),
@@ -99,50 +110,75 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       categoryId: categoryIdForCategory(selectedCategory),
       notes: description,
       paymentMethod: selectedPaymentMethod,
-      location: '',
-      status: TransactionStatus.confirmed,
+      location: widget.initialTransaction?.location ?? '',
+      status: widget.initialTransaction?.status ?? TransactionStatus.confirmed,
+      receiptPath: widget.initialTransaction?.receiptPath,
+      aiInsight: widget.initialTransaction?.aiInsight,
     );
 
-    final state = TransactionsProvider.of(context);
-    if (widget.initialTransaction != null) {
-      state.updateTransaction(tx);
-    } else {
-      state.addTransaction(tx);
-    }
+    setState(() => _isSaving = true);
 
-    amountController.clear();
-    nameController.clear();
+    try {
+      final state = TransactionsProvider.of(context);
+      if (widget.initialTransaction != null) {
+        await state.updateTransaction(tx);
+      } else {
+        await state.addTransaction(tx);
+      }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('⚡ Express Saved: "${tx.name}" (₹${parsedAmount.toStringAsFixed(0)})'),
-        backgroundColor: isExpense ? AppColors.primary : Colors.green,
-        duration: const Duration(seconds: 2),
-      ),
-    );
+      if (!mounted) return;
 
-    widget.onCreated?.call();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.initialTransaction != null
+                ? 'Transaction updated successfully'
+                : 'Transaction saved successfully',
+          ),
+          backgroundColor: isExpense ? AppColors.primary : Colors.green,
+          duration: const Duration(seconds: 2),
+        ),
+      );
 
-    if (Navigator.canPop(context)) {
-      Navigator.pop(context);
+      widget.onCreated?.call();
+
+      if (Navigator.canPop(context)) {
+        Navigator.pop(context);
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Could not save transaction. Please try again. ($error)',
+          ),
+          backgroundColor: AppColors.error,
+        ),
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final availableCategories = isExpense ? Categories.expenseCategories : Categories.incomeCategories;
+    final availableCategories =
+        isExpense ? Categories.expenseCategories : Categories.incomeCategories;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isEditing = widget.initialTransaction != null;
 
     return Scaffold(
+      appBar: isEditing
+          ? AppBar(title: const Text('Edit Transaction'))
+          : null,
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.only(left: 16.0, right: 16.0, top: 16.0, bottom: 110.0),
+          padding: const EdgeInsets.only(
+              left: 16.0, right: 16.0, top: 16.0, bottom: 110.0),
           child: Form(
             key: _formKey,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Type Switcher
                 SegmentedButton<bool>(
                   segments: const [
                     ButtonSegment<bool>(
@@ -160,15 +196,16 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                   onSelectionChanged: (set) => _updateType(set.first),
                 ),
                 const SizedBox(height: 16),
-
-                // Amount Field
                 TextFormField(
                   controller: amountController,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
                   style: TextStyle(
                     fontSize: 28,
                     fontWeight: FontWeight.bold,
-                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                    color: isDark
+                        ? AppColors.darkTextPrimary
+                        : AppColors.lightTextPrimary,
                   ),
                   autofocus: widget.initialTransaction == null,
                   decoration: const InputDecoration(
@@ -177,15 +214,17 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                     hintText: '0',
                   ),
                   validator: (value) {
-                    if (value == null || value.trim().isEmpty) return 'Enter amount';
+                    if (value == null || value.trim().isEmpty) {
+                      return 'Enter amount';
+                    }
                     final num = double.tryParse(value);
-                    if (num == null || num <= 0) return 'Enter valid amount > 0';
+                    if (num == null || num <= 0) {
+                      return 'Enter valid amount > 0';
+                    }
                     return null;
                   },
                 ),
                 const SizedBox(height: 10),
-
-                // Quick Amount Chips
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Row(
@@ -196,25 +235,29 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                           label: Text(
                             '+₹${amt.toStringAsFixed(0)}',
                             style: TextStyle(
-                              color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                              color: isDark
+                                  ? AppColors.darkTextPrimary
+                                  : AppColors.lightTextPrimary,
                             ),
                           ),
-                          backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightDividerColor,
-                          onPressed: () => _setQuickAmount(amt),
+                          backgroundColor: isDark
+                              ? AppColors.darkSurface
+                              : AppColors.lightDividerColor,
+                          onPressed: _isSaving ? null : () => _setQuickAmount(amt),
                         ),
                       );
                     }).toList(),
                   ),
                 ),
                 const SizedBox(height: 20),
-
-                // Category Selection (Visual Chips with Emojis)
                 Text(
                   'Select Category',
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
                     fontSize: 14,
-                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                    color: isDark
+                        ? AppColors.darkTextPrimary
+                        : AppColors.lightTextPrimary,
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -229,26 +272,31 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                       showCheckmark: false,
                       avatar: Text(emoji, style: const TextStyle(fontSize: 16)),
                       label: Text(cat),
-                      backgroundColor: isDark ? AppColors.darkSurface : Colors.white,
+                      backgroundColor:
+                          isDark ? AppColors.darkSurface : Colors.white,
                       selectedColor: AppColors.primary,
                       side: BorderSide(
                         color: isSelected
                             ? AppColors.primary
-                            : (isDark ? AppColors.darkDividerColor : AppColors.lightDividerColor),
+                            : (isDark
+                                ? AppColors.darkDividerColor
+                                : AppColors.lightDividerColor),
                       ),
                       labelStyle: TextStyle(
                         color: isSelected
                             ? Colors.white
-                            : (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary),
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                            : (isDark
+                                ? AppColors.darkTextPrimary
+                                : AppColors.lightTextPrimary),
+                        fontWeight:
+                            isSelected ? FontWeight.bold : FontWeight.normal,
                       ),
-                      onSelected: (_) => _selectCategory(cat),
+                      onSelected:
+                          _isSaving ? null : (_) => _selectCategory(cat),
                     );
                   }).toList(),
                 ),
                 const SizedBox(height: 20),
-
-                // Description
                 TextFormField(
                   controller: nameController,
                   decoration: InputDecoration(
@@ -258,8 +306,6 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
-
-                // Quick Payment Method Chips
                 Row(
                   children: [
                     Text(
@@ -267,7 +313,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 13,
-                        color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                        color: isDark
+                            ? AppColors.darkTextPrimary
+                            : AppColors.lightTextPrimary,
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -276,29 +324,42 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                         scrollDirection: Axis.horizontal,
                         child: Row(
                           children: paymentMethods.map((method) {
-                            final isSelected = selectedPaymentMethod == method;
+                            final isSelected =
+                                selectedPaymentMethod == method;
                             return Padding(
                               padding: const EdgeInsets.only(right: 6.0),
                               child: ChoiceChip(
                                 label: Text(method),
                                 selected: isSelected,
                                 selectedColor: AppColors.primary,
-                                backgroundColor: isDark ? AppColors.darkSurface : Colors.white,
+                                backgroundColor:
+                                    isDark ? AppColors.darkSurface : Colors.white,
                                 side: BorderSide(
                                   color: isSelected
                                       ? AppColors.primary
-                                      : (isDark ? AppColors.darkDividerColor : AppColors.lightDividerColor),
+                                      : (isDark
+                                          ? AppColors.darkDividerColor
+                                          : AppColors.lightDividerColor),
                                 ),
                                 labelStyle: TextStyle(
                                   fontSize: 12,
                                   color: isSelected
                                       ? Colors.white
-                                      : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
-                                  fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                                      : (isDark
+                                          ? AppColors.darkTextSecondary
+                                          : AppColors.lightTextSecondary),
+                                  fontWeight: isSelected
+                                      ? FontWeight.bold
+                                      : FontWeight.normal,
                                 ),
-                                onSelected: (sel) {
-                                  if (sel) setState(() => selectedPaymentMethod = method);
-                                },
+                                onSelected: _isSaving
+                                    ? null
+                                    : (sel) {
+                                        if (sel) {
+                                          setState(() =>
+                                              selectedPaymentMethod = method);
+                                        }
+                                      },
                               ),
                             );
                           }).toList(),
@@ -308,20 +369,40 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                   ],
                 ),
                 const SizedBox(height: 28),
-
-                // Express Save Button
                 SizedBox(
                   width: double.infinity,
                   height: 52,
                   child: ElevatedButton.icon(
-                    onPressed: _saveTransaction,
+                    onPressed: _isSaving ? null : _saveTransaction,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.primary,
                       foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16)),
                     ),
-                    icon: const Icon(Icons.flash_on_rounded),
-                    label: const Text('Save Expense', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                    icon: _isSaving
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : Icon(isEditing
+                            ? Icons.save_outlined
+                            : Icons.flash_on_rounded),
+                    label: Text(
+                      _isSaving
+                          ? 'Saving...'
+                          : isEditing
+                              ? 'Update Transaction'
+                              : isExpense
+                                  ? 'Save Expense'
+                                  : 'Save Income',
+                      style: const TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
                   ),
                 ),
               ],

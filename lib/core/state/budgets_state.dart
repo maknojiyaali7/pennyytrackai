@@ -6,7 +6,7 @@ class BudgetsState extends ValueNotifier<Map<String, double>> {
   final BudgetStore _repository;
   final DateTime _month;
 
-  late final Future<void> ready;
+  late Future<void> ready;
   Object? loadError;
   bool isLoading = true;
 
@@ -24,7 +24,13 @@ class BudgetsState extends ValueNotifier<Map<String, double>> {
     ready = loadBudgets();
   }
 
-  Future<void> loadBudgets() async {
+  Future<void> loadBudgets() {
+    final future = _loadBudgets();
+    ready = future;
+    return future;
+  }
+
+  Future<void> _loadBudgets() async {
     isLoading = true;
     loadError = null;
     notifyListeners();

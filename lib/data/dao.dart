@@ -6,6 +6,7 @@ class MyDatabase {
   static const String dbName = 'pennyytrackai.db';
   static const int schemaVersion = 3;
   static Database? _database;
+  static Future<Database>? _initializing;
 
   /// Initialize the database and repair any missing schema objects.
   ///
@@ -15,20 +16,43 @@ class MyDatabase {
   /// check after openDatabase. CREATE TABLE IF NOT EXISTS preserves existing
   /// rows and does not replace existing tables.
   static Future<Database> init() async {
-    if (_database != null) return _database!;
+    final current = _database;
+    if (current != null) return current;
 
+    final pending = _initializing;
+    if (pending != null) return pending;
+
+    final initialization = _openAndPrepare();
+    _initializing = initialization;
+    try {
+      final database = await initialization;
+      _database = database;
+      return database;
+    } finally {
+      if (identical(_initializing, initialization)) {
+        _initializing = null;
+      }
+    }
+  }
+
+  static Future<Database> _openAndPrepare() async {
     final dirs = await getApplicationDocumentsDirectory();
     final dbPath = '${dirs.path}/$dbName';
 
-    _database = await openDatabase(
+    final database = await openDatabase(
       dbPath,
       version: schemaVersion,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
 
-    await _ensureSchema(_database!);
-    return _database!;
+    try {
+      await _ensureSchema(database);
+      return database;
+    } catch (_) {
+      await database.close();
+      rethrow;
+    }
   }
 
   /// Create each table separately so one multi-statement SQL call cannot

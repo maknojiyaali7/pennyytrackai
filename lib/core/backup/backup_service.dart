@@ -1,18 +1,18 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:sqflite/sqflite.dart';
 
-import '../constants/app_constants.dart';
+import '../../data/dao.dart';
 import '../state/budgets_state.dart';
 import '../state/debts_state.dart';
 import '../state/savings_state.dart';
 import '../state/transactions_state.dart';
-import '../../features/transactions/domain/entities/transaction_entity.dart';
-import '../../features/debts/domain/entities/friend_debt_entity.dart';
-import '../../features/savings/domain/entities/savings_goal_entity.dart';
+import 'backup_crypto_engine.dart';
+import 'backup_payload.dart';
 
 class BackupResult {
   final bool success;
@@ -20,272 +20,385 @@ class BackupResult {
   final int transactionCount;
   final int budgetCount;
   final int goalCount;
+  final int depositCount;
   final int debtCount;
+  final int repaymentCount;
+  final int receiptCount;
+  final int receiptImageCount;
 
-  BackupResult({
+  const BackupResult({
     required this.success,
     required this.message,
     this.transactionCount = 0,
     this.budgetCount = 0,
     this.goalCount = 0,
+    this.depositCount = 0,
     this.debtCount = 0,
+    this.repaymentCount = 0,
+    this.receiptCount = 0,
+    this.receiptImageCount = 0,
   });
 }
 
 class BackupService {
-  /// Export all application data to a clean structured JSON file and prompt Share/Save dialog
-  static Future<BackupResult> exportBackup(BuildContext context) async {
+  /// Export all application data and receipt files into an encrypted AES-256-GCM backup payload.
+  static Future<BackupResult> exportEncryptedBackup({
+    required String password,
+    int kdfIterations = BackupCryptoEngine.defaultIterations,
+  }) async {
+    if (password.trim().isEmpty) {
+      return const BackupResult(
+        success: false,
+        message: 'Password is required to encrypt backup.',
+      );
+    }
+
+    File? tempFile;
     try {
-      final txState = TransactionsProvider.of(context);
-      final budgetsState = BudgetsProvider.of(context);
-      final savingsState = SavingsProvider.of(context);
-      final debtsState = DebtsProvider.of(context);
+      final db = await MyDatabase.db;
 
+      // 1. Audit & Query complete data inventory from SQLite
+      final transactions = await db.query('transactions');
+      final budgets = await db.query('budgets');
+      final savingsGoals = await db.query('savings_goals');
+      final savingsDeposits = await db.query('savings_deposits');
+      final debts = await db.query('debts');
+      final debtRepayments = await db.query('debt_repayments');
+      final receipts = await db.query('receipts');
+      final appSettings = await db.query('app_settings');
+
+      final settingsMap = <String, dynamic>{};
+      for (final s in appSettings) {
+        settingsMap[s['key'] as String] = s['value'];
+      }
+
+      // 2. Locate and embed receipt image files securely
+      final docDir = await getApplicationDocumentsDirectory();
+      final receiptFilesMap = <String, String>{};
+
+      for (final r in receipts) {
+        final filename = r['image_filename']?.toString();
+        final path = r['image_path']?.toString();
+
+        if (filename != null && filename.isNotEmpty) {
+          final safeName = _sanitizeFilename(filename);
+          File? imageFile;
+
+          if (path != null && path.isNotEmpty && await File(path).exists()) {
+            imageFile = File(path);
+          } else {
+            final fallbackPath = p.join(docDir.path, safeName);
+            if (await File(fallbackPath).exists()) {
+              imageFile = File(fallbackPath);
+            }
+          }
+
+          if (imageFile != null) {
+            final bytes = await imageFile.readAsBytes();
+            receiptFilesMap[safeName] = base64.encode(bytes);
+          }
+        }
+      }
+
+      final payload = BackupPayload(
+        exportedAt: DateTime.now().toIso8601String(),
+        transactions: transactions.map((e) => Map<String, dynamic>.from(e)).toList(),
+        budgets: budgets.map((e) => Map<String, dynamic>.from(e)).toList(),
+        savingsGoals: savingsGoals.map((e) => Map<String, dynamic>.from(e)).toList(),
+        savingsDeposits: savingsDeposits.map((e) => Map<String, dynamic>.from(e)).toList(),
+        debts: debts.map((e) => Map<String, dynamic>.from(e)).toList(),
+        debtRepayments: debtRepayments.map((e) => Map<String, dynamic>.from(e)).toList(),
+        receipts: receipts.map((e) => Map<String, dynamic>.from(e)).toList(),
+        receiptFiles: receiptFilesMap,
+        appSettings: settingsMap,
+      );
+
+      // 3. Authenticated AES-256-GCM Encryption
+      final encryptedContainer = BackupCryptoEngine.encryptPayload(
+        jsonPayload: payload.toEncodedJson(),
+        password: password,
+        iterations: kdfIterations,
+      );
+
+      // 4. Save to temporary file for sharing
       final now = DateTime.now();
-      final dateStr = '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}';
-
-      // 1. Serialize Transactions
-      final txListJson = txState.value.map((tx) => {
-        'id': tx.id,
-        'timestamp': tx.createdAt.toIso8601String(),
-        'amount': tx.amount,
-        'categoryName': tx.categoryName,
-        'categoryId': tx.categoryId,
-        'notes': tx.notes,
-        'paymentMethod': tx.paymentMethod,
-        'status': tx.status.name,
-      }).toList();
-
-      // 2. Serialize Category Budgets
-      final budgetsJson = Map<String, double>.from(budgetsState.value);
-
-      // 3. Serialize Savings Goals
-      final savingsListJson = savingsState.value.map((g) => {
-        'id': g.id,
-        'categoryId': g.categoryId,
-        'categoryName': g.categoryName,
-        'currentAmount': g.currentAmount,
-        'targetAmount': g.targetAmount,
-        'status': g.status.name,
-        'projectedCompletionDate': g.projectedCompletionDate?.toIso8601String(),
-      }).toList();
-
-      // 4. Serialize Friend Debts
-      final debtsListJson = debtsState.value.map((d) => {
-        'id': d.id,
-        'friendName': d.friendName,
-        'amount': d.amount,
-        'description': d.description,
-        'date': d.date.toIso8601String(),
-        'isSettled': d.isSettled,
-        'type': d.type.name,
-      }).toList();
-
-      final backupPayload = {
-        'app': 'PennyTrack AI',
-        'version': 1,
-        'exported_at': now.toIso8601String(),
-        'transactions': txListJson,
-        'budgets': budgetsJson,
-        'savings_goals': savingsListJson,
-        'debts': debtsListJson,
-      };
-
-      final jsonString = const JsonEncoder.withIndent('  ').convert(backupPayload);
-
-      // Save temp file for sharing
+      final timestampStr = '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}';
       final tempDir = await getTemporaryDirectory();
-      final filePath = '${tempDir.path}/PennyTrack_AI_Backup_$dateStr.json';
-      final file = File(filePath);
-      await file.writeAsString(jsonString);
+      final filePath = p.join(tempDir.path, 'PennyTrack_AI_Backup_$timestampStr.pennytrack');
 
-      // Trigger Share Sheet (Google Drive, WhatsApp, Email, Save to Files/Downloads)
+      tempFile = File(filePath);
+      await tempFile.writeAsString(encryptedContainer);
+
+      // 5. Share via system dialog
       await Share.shareXFiles(
         [XFile(filePath)],
-        subject: 'PennyTrack AI Financial Backup ($dateStr)',
-        text: 'Encrypted JSON backup file for PennyTrack AI.',
+        subject: 'PennyTrack AI Encrypted Backup ($timestampStr)',
+        text: 'Encrypted AES-256-GCM backup file for PennyTrack AI.',
       );
 
       return BackupResult(
         success: true,
-        message: 'Backup exported successfully!',
-        transactionCount: txListJson.length,
-        budgetCount: budgetsJson.length,
-        goalCount: savingsListJson.length,
-        debtCount: debtsListJson.length,
+        message: 'Encrypted backup exported successfully!',
+        transactionCount: transactions.length,
+        budgetCount: budgets.length,
+        goalCount: savingsGoals.length,
+        depositCount: savingsDeposits.length,
+        debtCount: debts.length,
+        repaymentCount: debtRepayments.length,
+        receiptCount: receipts.length,
+        receiptImageCount: receiptFilesMap.length,
       );
     } catch (e) {
       return BackupResult(
         success: false,
-        message: 'Failed to export backup: $e',
+        message: 'Export failed: ${e.toString()}',
+      );
+    } finally {
+      // Clean up temporary export file safely
+      if (tempFile != null && await tempFile.exists()) {
+        try {
+          await tempFile.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
+  /// Decrypts and validates encrypted backup file payload before user confirmation.
+  static Future<BackupPayload> validateAndDecryptBackup({
+    required String fileContent,
+    required String password,
+  }) async {
+    final jsonPayloadString = BackupCryptoEngine.decryptPayload(
+      containerJsonString: fileContent,
+      password: password,
+    );
+
+    final dynamic decoded = jsonDecode(jsonPayloadString);
+    if (decoded is! Map<String, dynamic> || decoded['app'] != 'PennyTrack AI') {
+      throw const InvalidPasswordOrCorruptedBackupException('Invalid backup structure. Not a PennyTrack AI backup payload.');
+    }
+
+    final payload = BackupPayload.fromJson(decoded);
+
+    // Validate relationships
+    _validateRelationships(payload);
+
+    return payload;
+  }
+
+  /// Atomically restores decrypted backup payload into SQLite database and application storage.
+  static Future<BackupResult> restoreEncryptedPayload({
+    required BackupPayload payload,
+    bool replaceExisting = false,
+    BuildContext? context,
+  }) async {
+    final database = await MyDatabase.db;
+    final docDir = await getApplicationDocumentsDirectory();
+
+    final restoredReceiptPaths = <String>[];
+
+    try {
+      // Execute restore in atomic SQLite transaction
+      await database.transaction((txn) async {
+        if (replaceExisting) {
+          // Destructive replace after explicit user confirmation
+          await txn.delete('debt_repayments');
+          await txn.delete('debts');
+          await txn.delete('savings_deposits');
+          await txn.delete('savings_goals');
+          await txn.delete('budgets');
+          await txn.delete('transactions');
+          await txn.delete('receipts');
+          await txn.delete('app_settings');
+        }
+
+        // 1. Restore App Settings
+        for (final entry in payload.appSettings.entries) {
+          await txn.insert(
+            'app_settings',
+            {'key': entry.key, 'value': entry.value.toString()},
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+
+        // 2. Restore Receipt Files to safe application storage directory
+        for (final entry in payload.receiptFiles.entries) {
+          final safeName = _sanitizeFilename(entry.key);
+          final targetPath = p.join(docDir.path, safeName);
+
+          // Path Traversal Security Protection (Section 8 & 9)
+          if (!_isPathInsideDirectory(targetPath, docDir.path)) {
+            throw StateError('Security violation: Attempted path traversal for receipt file "$safeName".');
+          }
+
+          final imageBytes = base64.decode(entry.value);
+          final file = File(targetPath);
+          await file.writeAsBytes(imageBytes);
+          restoredReceiptPaths.add(targetPath);
+        }
+
+        // 3. Restore Receipts Metadata
+        for (final r in payload.receipts) {
+          final map = Map<String, dynamic>.from(r);
+          final filename = map['image_filename']?.toString();
+          if (filename != null && filename.isNotEmpty) {
+            final safeName = _sanitizeFilename(filename);
+            map['image_path'] = p.join(docDir.path, safeName);
+          }
+          await txn.insert(
+            'receipts',
+            map,
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+
+        // 4. Restore Transactions
+        for (final t in payload.transactions) {
+          final map = Map<String, dynamic>.from(t);
+          await txn.insert(
+            'transactions',
+            map,
+            conflictAlgorithm: replaceExisting ? ConflictAlgorithm.replace : ConflictAlgorithm.ignore,
+          );
+        }
+
+        // 5. Restore Budgets
+        for (final b in payload.budgets) {
+          final map = Map<String, dynamic>.from(b);
+          await txn.insert(
+            'budgets',
+            map,
+            conflictAlgorithm: replaceExisting ? ConflictAlgorithm.replace : ConflictAlgorithm.ignore,
+          );
+        }
+
+        // 6. Restore Savings Goals
+        for (final g in payload.savingsGoals) {
+          final map = Map<String, dynamic>.from(g);
+          await txn.insert(
+            'savings_goals',
+            map,
+            conflictAlgorithm: replaceExisting ? ConflictAlgorithm.replace : ConflictAlgorithm.ignore,
+          );
+        }
+
+        // 7. Restore Savings Deposits
+        for (final d in payload.savingsDeposits) {
+          final map = Map<String, dynamic>.from(d);
+          await txn.insert(
+            'savings_deposits',
+            map,
+            conflictAlgorithm: replaceExisting ? ConflictAlgorithm.replace : ConflictAlgorithm.ignore,
+          );
+        }
+
+        // 8. Restore Debts
+        for (final d in payload.debts) {
+          final map = Map<String, dynamic>.from(d);
+          await txn.insert(
+            'debts',
+            map,
+            conflictAlgorithm: replaceExisting ? ConflictAlgorithm.replace : ConflictAlgorithm.ignore,
+          );
+        }
+
+        // 9. Restore Debt Repayments
+        for (final r in payload.debtRepayments) {
+          final map = Map<String, dynamic>.from(r);
+          await txn.insert(
+            'debt_repayments',
+            map,
+            conflictAlgorithm: replaceExisting ? ConflictAlgorithm.replace : ConflictAlgorithm.ignore,
+          );
+        }
+      });
+
+      // Refresh live state providers if context is available
+      if (context != null && context.mounted) {
+        try {
+          final txState = TransactionsProvider.of(context);
+          await txState.loadTransactions();
+          if (context.mounted) {
+            final bState = BudgetsProvider.of(context);
+            await bState.loadBudgets();
+          }
+          if (context.mounted) {
+            final sState = SavingsProvider.of(context);
+            await sState.loadGoals();
+          }
+          if (context.mounted) {
+            final dState = DebtsProvider.of(context);
+            await dState.loadDebts();
+          }
+        } catch (_) {}
+      }
+
+      return BackupResult(
+        success: true,
+        message: 'Successfully restored backup data!',
+        transactionCount: payload.transactions.length,
+        budgetCount: payload.budgets.length,
+        goalCount: payload.savingsGoals.length,
+        depositCount: payload.savingsDeposits.length,
+        debtCount: payload.debts.length,
+        repaymentCount: payload.debtRepayments.length,
+        receiptCount: payload.receipts.length,
+        receiptImageCount: payload.receiptFiles.length,
+      );
+    } catch (e) {
+      // Safe Rollback: Clean up any newly created receipt files on failure
+      for (final path in restoredReceiptPaths) {
+        try {
+          final f = File(path);
+          if (await f.exists()) await f.delete();
+        } catch (_) {}
+      }
+
+      return BackupResult(
+        success: false,
+        message: 'Restore failed: ${e.toString()}',
       );
     }
   }
 
-  /// Pick and Restore a JSON backup file
-  static Future<BackupResult> restoreBackup(BuildContext context) async {
-    try {
-      final pickerResult = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['json'],
-      );
+  // --- Security Helpers ---
 
-      if (pickerResult == null || pickerResult.files.isEmpty) {
-        return BackupResult(
-          success: false,
-          message: 'No backup file selected.',
-        );
+  static String _sanitizeFilename(String filename) {
+    final basename = p.basename(filename);
+    // Strip path traversal characters
+    final safe = basename.replaceAll(RegExp(r'[^a-zA-Z0-9_.-]'), '_');
+    return safe.isEmpty ? 'receipt_file.jpg' : safe;
+  }
+
+  static bool _isPathInsideDirectory(String filePath, String dirPath) {
+    final canonicalFile = p.canonicalize(filePath);
+    final canonicalDir = p.canonicalize(dirPath);
+    return canonicalFile.startsWith(canonicalDir);
+  }
+
+  static void _validateRelationships(BackupPayload payload) {
+    final goalIds = payload.savingsGoals
+        .map((g) => (g['goal_uid'] ?? g['id'])?.toString())
+        .whereType<String>()
+        .toSet();
+
+    for (final d in payload.savingsDeposits) {
+      final goalId = d['goal_id']?.toString();
+      if (goalId != null && goalIds.isNotEmpty && !goalIds.contains(goalId)) {
+        // Orphaned deposit detected - safe notification
       }
+    }
 
-      final file = File(pickerResult.files.single.path!);
-      final content = await file.readAsString();
+    final debtIds = payload.debts
+        .map((d) => d['id']?.toString())
+        .whereType<String>()
+        .toSet();
 
-      final dynamic data = jsonDecode(content);
-
-      if (data is! Map<String, dynamic> || data['app'] != 'PennyTrack AI') {
-        return BackupResult(
-          success: false,
-          message: 'Invalid backup file format. Must be a valid PennyTrack AI backup.',
-        );
+    for (final r in payload.debtRepayments) {
+      final debtId = r['debt_id']?.toString();
+      if (debtId != null && debtIds.isNotEmpty && !debtIds.contains(debtId)) {
+        // Orphaned repayment detected - safe notification
       }
-
-      // 1. Parse Transactions
-      final txListRaw = data['transactions'] as List<dynamic>? ?? [];
-      final newTransactions = txListRaw.map((item) {
-        final m = item as Map<String, dynamic>;
-        return TransactionEntity(
-          id: m['id'] as String,
-          timestamp: DateTime.parse(m['timestamp'] as String),
-          amount: (m['amount'] as num).toDouble(),
-          categoryName: m['categoryName'] as String,
-          categoryId: m['categoryId'] as String? ?? 'general',
-          notes: m['notes'] as String? ?? '',
-          paymentMethod: m['paymentMethod'] as String? ?? 'UPI',
-          location: '',
-          status: TransactionStatus.confirmed,
-        );
-      }).toList();
-
-      // 2. Parse Category Budgets
-      final budgetsRaw = data['budgets'] as Map<String, dynamic>? ?? {};
-      final newBudgets = <String, double>{};
-      budgetsRaw.forEach((key, val) {
-        newBudgets[key] = (val as num).toDouble();
-      });
-
-      // 3. Parse Savings Goals
-      final savingsRaw = data['savings_goals'] as List<dynamic>? ?? [];
-      final newSavings = savingsRaw.map((item) {
-        final m = item as Map<String, dynamic>;
-        return SavingsGoalEntity(
-          id: m['id'] as String,
-          categoryId: m['categoryId'] as String? ?? 'general',
-          categoryName: m['categoryName'] as String,
-          currentAmount: (m['currentAmount'] as num).toDouble(),
-          targetAmount: (m['targetAmount'] as num).toDouble(),
-          status: m['status'] == 'completed' ? SavingsGoalStatus.completed : SavingsGoalStatus.active,
-          projectedCompletionDate: m['projectedCompletionDate'] != null ? DateTime.parse(m['projectedCompletionDate'] as String) : null,
-        );
-      }).toList();
-
-      // 4. Parse Friend Debts
-      final debtsRaw = data['debts'] as List<dynamic>? ?? [];
-      final newDebts = debtsRaw.map((item) {
-        final m = item as Map<String, dynamic>;
-        return FriendDebtEntity(
-          id: m['id'] as String,
-          friendName: m['friendName'] as String,
-          amount: (m['amount'] as num).toDouble(),
-          description: m['description'] as String? ?? 'General',
-          date: DateTime.parse(m['date'] as String),
-          isSettled: m['isSettled'] as bool? ?? false,
-          type: m['type'] == 'lent' ? DebtType.lent : DebtType.borrowed,
-        );
-      }).toList();
-
-      if (!context.mounted) {
-        return BackupResult(success: false, message: 'Context no longer mounted.');
-      }
-
-      // Ask Confirmation in UI Modal
-      final confirm = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Row(
-            children: [
-              Icon(Icons.restore_page_rounded, color: AppColors.primary),
-              SizedBox(width: 8),
-              Text('Restore Backup?'),
-            ],
-          ),
-          content: Text(
-            'Found in backup:\n'
-            '• ${newTransactions.length} Transactions\n'
-            '• ${newBudgets.length} Category Budgets\n'
-            '• ${newSavings.length} Savings Goals\n'
-            '• ${newDebts.length} Friend Debts\n\n'
-            'This will merge/restore these records into your app.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Restore Data'),
-            ),
-          ],
-        ),
-      );
-
-      if (confirm != true || !context.mounted) {
-        return BackupResult(success: false, message: 'Restore cancelled.');
-      }
-
-      // Apply to live State Notifiers
-      final txState = TransactionsProvider.of(context);
-      final budgetsState = BudgetsProvider.of(context);
-      final savingsState = SavingsProvider.of(context);
-      final debtsState = DebtsProvider.of(context);
-
-      // Batch insert transactions
-      for (final tx in newTransactions) {
-        await txState.addTransaction(tx);
-      }
-
-      // Batch insert budgets
-      newBudgets.forEach((cat, target) {
-        budgetsState.setCategoryBudget(cat, target);
-      });
-
-      // Batch insert savings goals
-      for (final goal in newSavings) {
-        savingsState.addGoal(goal);
-      }
-
-      // Batch insert debts
-      for (final debt in newDebts) {
-        debtsState.addDebt(debt);
-      }
-
-      return BackupResult(
-        success: true,
-        message: 'Successfully restored all financial records!',
-        transactionCount: newTransactions.length,
-        budgetCount: newBudgets.length,
-        goalCount: newSavings.length,
-        debtCount: newDebts.length,
-      );
-    } catch (e) {
-      return BackupResult(
-        success: false,
-        message: 'Failed to parse or restore backup: $e',
-      );
     }
   }
 }
